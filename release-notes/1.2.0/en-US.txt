@@ -1,0 +1,4 @@
+• New Studio tab, to paint with your palette
+• Shading: 9-tone ramp with adjustable light (warm, cool, overcast, night, stylized)
+• Values: see your palette in B&W and fix colors with the same value
+• Scene: 60-30-10 proportions and a light that unifies the palette

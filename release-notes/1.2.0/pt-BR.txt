@@ -1,0 +1,4 @@
+• Nova aba Estúdio, para pintar com a sua paleta
+• Sombrear: rampa de 9 tons com luz ajustável (quente, fria, nublada, noturna, estilizada)
+• Valores: veja a paleta em P&B e corrija cores com o mesmo valor
+• Cena: proporção 60-30-10 e uma luz que unifica a paleta
