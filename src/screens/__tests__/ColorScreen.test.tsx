@@ -133,6 +133,21 @@ describe('Color tab in Brazilian Portuguese', () => {
 });
 
 describe('Color tab controls', () => {
+  it('edits value and saturation independently from the ring and keeps the harmony', async () => {
+    await renderWithProviders(<ColorScreen />);
+    await fireEvent.press(screen.getByTestId('harmony-triadic'));
+    await fireEvent.press(screen.getByTestId('wheel-mode-triangle'));
+    const wheel = screen.getByTestId('color-wheel');
+    const center = wheel.props.style.width / 2;
+    await touchWheel(wheel, center, center);
+    expect(screen.getByText('#aa5555')).toBeOnTheScreen();
+    await touchWheel(wheel, center, 10);
+    expect(screen.getByText('#7755aa')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByTestId('wheel-mode-disc'));
+    expect(screen.getByText('#7755aa')).toBeOnTheScreen();
+    expect(screen.getByTestId('harmony-triadic').props.accessibilityState.selected).toBe(true);
+  });
+
   it('picks the base color on the wheel', async () => {
     await renderWithProviders(<ColorScreen />);
     await touchWheel(screen.getByTestId('color-wheel'), 0, 0);

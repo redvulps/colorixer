@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } fr
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ColorSliders } from '@/src/components/ColorSliders';
-import { ColorWheel } from '@/src/components/ColorWheel';
+import { ColorPicker } from '@/src/components/ColorWheel/ColorPicker';
 import { CopySheet } from '@/src/components/CopySheet';
 import {
   ColorIcon,
@@ -74,14 +74,12 @@ type TabletView = 'color' | 'studio' | 'palettes' | 'settings';
  */
 export function TabletWorkspace() {
   const {
-    hsv,
     activeHarmony,
     kind,
     base,
     colors,
     current,
     saved,
-    setHsv,
     setHarmony,
     useImage: applyImage,
     shadeColor,
@@ -107,7 +105,8 @@ export function TabletWorkspace() {
   const bottomSafe = Math.max(insets.bottom, MIN_BOTTOM_SAFE);
   const stageWidth = width - CONTROLS - insets.left - insets.right;
   const stageHeight = height - topBarHeight - PREVIEW_HEADER - BAND - bottomSafe;
-  const wheelSize = Math.max(200, Math.min(480, stageWidth - 48, stageHeight - 48));
+  // Leave 64 dp above the wheel for the mode switch and 24 below on short tablets.
+  const wheelSize = Math.max(200, Math.min(480, stageWidth - 48, stageHeight - 88));
   const cardWidth = (width - insets.left - insets.right - 2 * GRID_PADDING - GRID_GAP) / 2;
 
   const onSave = () => {
@@ -141,7 +140,7 @@ export function TabletWorkspace() {
   };
 
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, { maxHeight: height }]}>
       <View
         style={[
           styles.topBar,
@@ -202,13 +201,16 @@ export function TabletWorkspace() {
       {view === 'color' ? (
         <>
           <View style={styles.body}>
-            <View style={[styles.stage, { paddingLeft: insets.left }]}>
-              <ColorWheel
-                size={wheelSize}
-                hsv={hsv}
-                colors={colors}
-                onChange={(h, s) => setHsv([h, s, hsv[2]])}
-              />
+            <View
+              style={[
+                styles.stage,
+                {
+                  paddingLeft: insets.left,
+                  paddingTop: Math.max(0, 128 - (stageHeight - wheelSize)),
+                },
+              ]}
+            >
+              <ColorPicker size={wheelSize} inset={insets.left} />
             </View>
             <ScrollView
               style={[styles.controls, { width: CONTROLS + insets.right }]}

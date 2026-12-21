@@ -32,9 +32,7 @@ export function HsvTriangle({ size }: { size: number }) {
     width: (0.5 - INNER) * size,
     height: 9,
     rx: 1,
-    rotation: hueToRyb(h),
-    originX: center,
-    originY: center,
+    transform: `rotate(${hueToRyb(h)} ${center} ${center})`,
   };
   return (
     <View

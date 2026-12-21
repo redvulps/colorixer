@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } fr
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ColorSliders, SLIDERS_HEADER } from '@/src/components/ColorSliders';
-import { ColorWheel } from '@/src/components/ColorWheel';
+import { ColorPicker } from '@/src/components/ColorWheel/ColorPicker';
 import { CopyActions } from '@/src/components/CopySheet';
 import {
   ColorIcon,
@@ -75,14 +75,12 @@ const exportLabel = (format: ExportFormat) => (format === 'ase' ? 'Adobe ASE' : 
  */
 export function DesktopWorkspace() {
   const {
-    hsv,
     activeHarmony,
     kind,
     base,
     colors,
     current,
     saved,
-    setHsv,
     setHarmony,
     useImage: applyImage,
     shadeColor,
@@ -292,12 +290,7 @@ export function DesktopWorkspace() {
             style={styles.canvas}
             contentContainerStyle={[styles.canvasContent, { paddingBottom: 24 + insets.bottom }]}
           >
-            <ColorWheel
-              size={wheelSize}
-              hsv={hsv}
-              colors={colors}
-              onChange={(h, s) => setHsv([h, s, hsv[2]])}
-            />
+            <ColorPicker size={wheelSize} />
             <ColorSliders style={{ width: sliderWidth }} />
           </ScrollView>
 
