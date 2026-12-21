@@ -134,6 +134,14 @@ describe('color formats', () => {
     expect(inkOn('#0000ff')).toBe('#FFFFFF');
   });
 
+  it('handles long runs of quotes and separators in pasted colors', () => {
+    const quotes = '"'.repeat(20000);
+    const separators = ';,'.repeat(10000);
+    expect(parseColorInput(quotes + '0aF' + separators + quotes)).toBe('#00aaff');
+    expect(parseColorInput('rgb(' + quotes + separators + ')')).toBeNull();
+    expect(parseColorInput(quotes)).toBeNull();
+  });
+
   it('parses hex, rgb, hsl, and embedded color strings', () => {
     expect(parseColorInput('#E05A47')).toBe('#e05a47');
     expect(parseColorInput('e05a47')).toBe('#e05a47');

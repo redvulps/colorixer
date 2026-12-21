@@ -91,13 +91,19 @@ export function hsvString(hex: string): string {
   return `hsv(${Math.round(h)}, ${Math.round(s * 100)}%, ${Math.round(v * 100)}%)`;
 }
 
+function stripColorDelimiters(text: string): string {
+  const quotes = '\'"`';
+  let start = 0;
+  let end = text.length;
+  while (start < end && quotes.includes(text[start])) start++;
+  while (end > start && quotes.includes(text[end - 1])) end--;
+  while (end > start && ';,'.includes(text[end - 1])) end--;
+  return text.slice(start, end).trim();
+}
+
 /** Parses a hex, rgb(), or hsl() string (including embedded #rrggbb) into lowercase #rrggbb */
 export function parseColorInput(raw: string): string | null {
-  const cleaned = raw
-    .trim()
-    .replace(/^['"`]+|['"`]+$/g, '')
-    .replace(/[;,]+$/, '')
-    .trim();
+  const cleaned = stripColorDelimiters(raw.trim());
   if (!cleaned) return null;
 
   const bareHex = cleaned.match(/^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/);
