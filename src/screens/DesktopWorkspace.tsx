@@ -15,7 +15,7 @@ import {
 } from '@/src/components/icons';
 import {
   Button,
-  CopyField,
+  BaseColorSection,
   ExportOption,
   HarmonyRow,
   type ImagePaletteHandle,
@@ -53,14 +53,7 @@ import {
   usePalette,
 } from '@/src/state/palettes';
 import { colors as tokens, radius, type } from '@/src/theme/tokens';
-import {
-  HARMONIES,
-  harmonyColors,
-  hslString,
-  hsvString,
-  inkOn,
-  rgbString,
-} from '@/src/utils/color';
+import { HARMONIES, harmonyColors } from '@/src/utils/color';
 
 const TOP_BAR = 60;
 /** The gear right of Export: its 40 px and the 12 px gap before it */
@@ -316,28 +309,7 @@ export function DesktopWorkspace() {
             ]}
           >
             <View style={[styles.inspectorTop, { paddingRight: 18 + insets.right }]}>
-              <View style={styles.section}>
-                <Overline>{t('section.baseColor')}</Overline>
-                <View style={[styles.baseSwatch, { backgroundColor: base }]}>
-                  <Text style={[styles.baseHex, { color: inkOn(base) }]}>{base}</Text>
-                </View>
-                <CopyField label="HEX" value={base} onCopy={() => copy(base)} />
-                <CopyField
-                  label="RGB"
-                  value={rgbString(base)}
-                  onCopy={() => copy(rgbString(base))}
-                />
-                <CopyField
-                  label="HSL"
-                  value={hslString(base)}
-                  onCopy={() => copy(hslString(base))}
-                />
-                <CopyField
-                  label="HSV"
-                  value={hsvString(base)}
-                  onCopy={() => copy(hsvString(base))}
-                />
-              </View>
+              <BaseColorSection base={base} onCopy={copy} />
 
               <View style={styles.exportSection}>
                 <Overline>{t('common.export')}</Overline>
@@ -575,21 +547,6 @@ const styles = StyleSheet.create({
     paddingTop: 18,
     paddingLeft: 18,
     gap: 22,
-  },
-  section: {
-    gap: 6,
-  },
-  baseSwatch: {
-    height: 72,
-    borderRadius: radius.md,
-    justifyContent: 'flex-end',
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    marginTop: 4,
-  },
-  baseHex: {
-    fontFamily: 'SourceCodePro_600SemiBold',
-    fontSize: 13,
   },
   paletteSection: {
     flexGrow: 1,

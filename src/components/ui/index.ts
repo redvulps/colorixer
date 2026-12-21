@@ -2,6 +2,7 @@ export { AppBar, LogoMark } from './AppBar';
 export { BottomSheet, SheetAction } from './BottomSheet';
 export { Button, IconButton, PillButton, PillIconButton, type IconComponent } from './Button';
 export {
+  BaseColorSection,
   CopyField,
   ExportOption,
   HarmonyRow,

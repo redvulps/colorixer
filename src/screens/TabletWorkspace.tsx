@@ -15,7 +15,7 @@ import {
 } from '@/src/components/icons';
 import { PaletteSheet } from '@/src/components/PaletteSheet';
 import {
-  CopyField,
+  BaseColorSection,
   HarmonyRow,
   type IconComponent,
   type ImagePaletteHandle,
@@ -46,15 +46,8 @@ import { t } from '@/src/i18n';
 import { SettingsView } from '@/src/screens/SettingsScreen';
 import { StudioView } from '@/src/screens/StudioScreen';
 import { type ImagePalette, type SavedPalette, usePalette } from '@/src/state/palettes';
-import { fonts, iconTone, radius, colors as tokens, type } from '@/src/theme/tokens';
-import {
-  HARMONIES,
-  harmonyColors,
-  hslString,
-  hsvString,
-  inkOn,
-  rgbString,
-} from '@/src/utils/color';
+import { iconTone, radius, colors as tokens, type } from '@/src/theme/tokens';
+import { HARMONIES, harmonyColors } from '@/src/utils/color';
 
 const TOP_BAR = 60;
 const CONTROLS = 316;
@@ -236,28 +229,7 @@ export function TabletWorkspace() {
                 </View>
               </View>
               <ColorSliders />
-              <View style={styles.section}>
-                <Overline>{t('section.baseColor')}</Overline>
-                <View style={[styles.baseSwatch, { backgroundColor: base }]}>
-                  <Text style={[styles.baseHex, { color: inkOn(base) }]}>{base}</Text>
-                </View>
-                <CopyField label="HEX" value={base} onCopy={() => copy(base)} />
-                <CopyField
-                  label="RGB"
-                  value={rgbString(base)}
-                  onCopy={() => copy(rgbString(base))}
-                />
-                <CopyField
-                  label="HSL"
-                  value={hslString(base)}
-                  onCopy={() => copy(hslString(base))}
-                />
-                <CopyField
-                  label="HSV"
-                  value={hsvString(base)}
-                  onCopy={() => copy(hsvString(base))}
-                />
-              </View>
+              <BaseColorSection base={base} onCopy={copy} />
             </ScrollView>
           </View>
 
@@ -479,18 +451,6 @@ const styles = StyleSheet.create({
   },
   sectionLabel: {
     paddingBottom: 4,
-  },
-  baseSwatch: {
-    height: 72,
-    borderRadius: radius.md,
-    justifyContent: 'flex-end',
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    marginTop: 4,
-  },
-  baseHex: {
-    fontFamily: fonts.monoSemibold,
-    fontSize: 13,
   },
   preview: {
     borderTopWidth: 1,

@@ -17,7 +17,7 @@ import {
 import { t } from '@/src/i18n';
 import { paletteColors, paletteLabel, type SavedPalette } from '@/src/state/palettes';
 import { colors, control, fonts, iconTone, radius, type } from '@/src/theme/tokens';
-import { harmonyLabel, inkOn } from '@/src/utils/color';
+import { harmonyLabel, hslString, hsvString, inkOn, rgbString } from '@/src/utils/color';
 import type { ColorHarmonyType } from '@/src/utils/colorUtils';
 
 /** Section label: small caps, muted */
@@ -66,6 +66,27 @@ export function WorkspaceActions({
         onPress={onExport}
       />
     </>
+  );
+}
+
+export function BaseColorSection({
+  base,
+  onCopy,
+}: {
+  base: string;
+  onCopy: (value: string) => void;
+}) {
+  const fields = { HEX: base, RGB: rgbString(base), HSL: hslString(base), HSV: hsvString(base) };
+  return (
+    <View style={styles.baseSection}>
+      <Overline>{t('section.baseColor')}</Overline>
+      <View style={[styles.baseSwatch, { backgroundColor: base }]}>
+        <Text style={[styles.baseHex, { color: inkOn(base) }]}>{base}</Text>
+      </View>
+      {Object.entries(fields).map(([label, value]) => (
+        <CopyField key={label} label={label} value={value} onCopy={() => onCopy(value)} />
+      ))}
+    </View>
   );
 }
 
@@ -263,6 +284,19 @@ export function PaletteBand({
 }
 
 const styles = StyleSheet.create({
+  baseSection: { gap: 6 },
+  baseSwatch: {
+    height: 72,
+    borderRadius: radius.md,
+    justifyContent: 'flex-end',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    marginTop: 4,
+  },
+  baseHex: {
+    fontFamily: fonts.monoSemibold,
+    fontSize: 13,
+  },
   overline: {
     ...type.overline,
     color: colors.textMuted,
