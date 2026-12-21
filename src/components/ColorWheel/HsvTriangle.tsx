@@ -40,7 +40,7 @@ export function HsvTriangle({ size }: { size: number }) {
       accessible
       accessibilityRole="adjustable"
       accessibilityLabel={t('wheel.triangle')}
-      accessibilityValue={{ text: hsvToHex(hsv) }}
+      aria-valuetext={hsvToHex(hsv)}
       style={{ width: size, height: size, borderRadius: center }}
       {...handlers}
     >

@@ -44,7 +44,7 @@ export function ColorPicker({
               testID={`wheel-mode-${mode}`}
               accessibilityRole="tab"
               accessibilityLabel={t(`wheel.${mode}`)}
-              accessibilityState={{ selected }}
+              aria-selected={selected}
               hitSlop={{ top: 6, bottom: 6 }}
               onPress={() => setWheelMode(mode)}
               style={({ pressed }) => [
