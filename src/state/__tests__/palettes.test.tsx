@@ -154,6 +154,60 @@ describe('palette store', () => {
     expect(result.current.colors).toHaveLength(5);
   });
 
+  it('opens a palette from Studio, saves it with its source, and shades a pinned color', async () => {
+    const { result } = await renderStore();
+    const ramp = [
+      '#fff1d6',
+      '#ffd69e',
+      '#f9b27a',
+      '#ee845d',
+      '#e05a47',
+      '#be3d4c',
+      '#96294a',
+      '#6b1b42',
+      '#3d1130',
+    ];
+    await act(async () =>
+      result.current.useStudio({
+        colors: ramp,
+        base: '#e05a47',
+        source: { kind: 'shading', preset: 'warm' },
+      }),
+    );
+    expect(result.current.colors).toEqual(ramp);
+    expect(result.current.activeHarmony).toBeNull();
+    expect(result.current.kind).toBe('Shading · Warm light');
+
+    let saved!: SavedPalette;
+    await act(async () => {
+      saved = result.current.save();
+    });
+    expect(saved.studio).toEqual({ kind: 'shading', preset: 'warm' });
+    expect(saved.colors).toHaveLength(9);
+
+    await act(async () => result.current.shadeColor('#3b82f6'));
+    expect(result.current.studioBase).toBe('#3b82f6');
+    expect(result.current.studioTool).toBe('shading');
+
+    await act(async () => result.current.setHsv([120, 1, 0.5]));
+    expect(result.current.studioBase).toBeNull();
+    expect(result.current.activeHarmony).toBe('analogous');
+  });
+
+  it('updates studioBase without altering the main palette and clears on setHsv', async () => {
+    const { result } = await renderStore();
+    const initialColors = [...result.current.colors];
+    expect(result.current.studioBase).toBeNull();
+
+    await act(async () => result.current.setStudioBase('#3a86ff'));
+    expect(result.current.studioBase).toBe('#3a86ff');
+    expect(result.current.base).toBe('#ff0000');
+    expect(result.current.colors).toEqual(initialColors);
+
+    await act(async () => result.current.setHsv([200, 0.5, 0.8]));
+    expect(result.current.studioBase).toBeNull();
+  });
+
   it('stores saved palettes and reads them on the next start', async () => {
     const first = await renderStore();
     await act(async () => {

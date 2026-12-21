@@ -143,6 +143,17 @@ describe('Tablet workspace controls', () => {
     expect(Clipboard.setStringAsync).not.toHaveBeenCalled();
   });
 
+  it('opens Studio from the top switch and from Shade this color in CopySheet', async () => {
+    await renderWithProviders(<TabletWorkspace />);
+    await fireEvent(screen.getByTestId('swatch-#ff2600'), 'longPress');
+    await fireEvent.press(screen.getByTestId('shade-this-color'));
+    expect(screen.getByTestId('studio-screen')).toBeOnTheScreen();
+    expect(screen.getByTestId('studio-hex-input').props.value).toBe('#ff2600');
+
+    await fireEvent.press(screen.getByTestId('studio-use-ramp'));
+    expect(screen.getByText('Shading · Warm light · 9 colors')).toBeOnTheScreen();
+  });
+
   it('explains how to save when Palettes is empty, and goes back to Color', async () => {
     await renderWithProviders(<TabletWorkspace />);
     await fireEvent.press(screen.getByTestId('view-palettes'));

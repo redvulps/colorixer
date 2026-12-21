@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { IconButton } from './Button';
 import { PaletteStrip } from './PaletteStrip';
 
-import { HarmonyIcon, ImageIcon, MoreIcon } from '@/src/components/icons';
+import { HarmonyIcon, ImageIcon, MoreIcon, StudioIcon } from '@/src/components/icons';
 import { t } from '@/src/i18n';
 import {
   formatPaletteDate,
@@ -38,6 +38,8 @@ export function PaletteCard({ palette, current, onPress, onMore }: PaletteCardPr
         <View style={styles.top}>
           {palette.mood ? (
             <ImageIcon size={24} color={iconTone.muted} />
+          ) : palette.studio ? (
+            <StudioIcon size={24} color={iconTone.muted} />
           ) : (
             <HarmonyIcon harmony={palette.harmony} size={24} color={iconTone.muted} />
           )}

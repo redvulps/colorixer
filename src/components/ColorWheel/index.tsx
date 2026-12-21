@@ -4,7 +4,7 @@ import { Image, PanResponder, StyleSheet, View } from 'react-native';
 import Svg, { Circle, Line } from 'react-native-svg';
 
 import { t } from '@/src/i18n';
-import type { Hsv } from '@/src/utils/color';
+import { type Hsv, hsvToHex } from '@/src/utils/color';
 import { hueToRyb, rybToHue } from '@/src/utils/ryb';
 
 // Must match INSET in scripts/generate-color-wheel.js
@@ -21,6 +21,8 @@ interface ColorWheelProps {
   /** Harmony colors, base first: drawn as markers joined to the center */
   colors: string[];
   onChange: (hue: number, saturation: number) => void;
+  /** Draws center-to-marker lines and a hollow base marker when true */
+  showSpokes?: boolean;
   testID?: string;
 }
 
@@ -33,6 +35,7 @@ export function ColorWheel({
   hsv,
   colors,
   onChange,
+  showSpokes = true,
   testID = 'color-wheel',
 }: ColorWheelProps) {
   const radius = size / 2;
@@ -73,10 +76,15 @@ export function ColorWheel({
   };
 
   const base = position(hsv[0], hsv[1]);
-  const others = colors.slice(1).map((color) => {
-    const [h, s] = chroma(color).hsv();
-    return { color, ...position(Number.isNaN(h) ? 0 : h, s) };
-  });
+  const baseHex = hsvToHex(hsv);
+  const baseIdx = colors.indexOf(baseHex);
+  const skip = baseIdx >= 0 ? baseIdx : 0;
+  const others = colors
+    .filter((_, i) => i !== skip)
+    .map((color) => {
+      const [h, s] = chroma(color).hsv();
+      return { color, ...position(Number.isNaN(h) ? 0 : h, s) };
+    });
   const baseRadius = Math.max(11, size * 0.045);
   const markerRadius = Math.max(7, size * 0.0275);
 
@@ -108,18 +116,19 @@ export function ColorWheel({
         style={styles.overlay}
         pointerEvents="none"
       >
-        {[base, ...others].map((p, i) => (
-          <Line
-            key={`line-${i}`}
-            x1={radius}
-            y1={radius}
-            x2={p.x}
-            y2={p.y}
-            stroke="#FFFFFF"
-            strokeOpacity={0.9}
-            strokeWidth={2}
-          />
-        ))}
+        {showSpokes &&
+          [base, ...others].map((p, i) => (
+            <Line
+              key={`line-${i}`}
+              x1={radius}
+              y1={radius}
+              x2={p.x}
+              y2={p.y}
+              stroke="#FFFFFF"
+              strokeOpacity={0.9}
+              strokeWidth={2}
+            />
+          ))}
         {others.map((p, i) => (
           <React.Fragment key={`marker-${i}`}>
             <Circle cx={p.x} cy={p.y} r={markerRadius + 1} fill="rgba(0,0,0,0.35)" />
@@ -145,7 +154,7 @@ export function ColorWheel({
           cx={base.x}
           cy={base.y}
           r={baseRadius - 1.5}
-          fill="none"
+          fill={showSpokes ? 'none' : baseHex}
           stroke="#FFFFFF"
           strokeWidth={3}
         />

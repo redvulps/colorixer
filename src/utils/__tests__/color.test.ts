@@ -9,6 +9,7 @@ import {
   hsvToHex,
   hsvToHsl,
   inkOn,
+  parseColorInput,
   rgbString,
 } from '../color';
 import type { ColorHarmonyType } from '../colorUtils';
@@ -131,5 +132,24 @@ describe('color formats', () => {
   it('picks text that stays readable on a swatch', () => {
     expect(inkOn('#ffff00')).toBe('#111318');
     expect(inkOn('#0000ff')).toBe('#FFFFFF');
+  });
+
+  it('parses hex, rgb, hsl, and embedded color strings', () => {
+    expect(parseColorInput('#E05A47')).toBe('#e05a47');
+    expect(parseColorInput('e05a47')).toBe('#e05a47');
+    expect(parseColorInput('#f80')).toBe('#ff8800');
+    expect(parseColorInput('0aF')).toBe('#00aaff');
+    expect(parseColorInput('#336699cc')).toBe('#336699');
+    expect(parseColorInput('  "#4CA66B"; ')).toBe('#4ca66b');
+    expect(parseColorInput('rgb(224 90 71)')).toBe('#e05a47');
+    expect(parseColorInput('rgb(255, 128, 0)')).toBe('#ff8000');
+    expect(parseColorInput('hsl(0deg 100% 50%)')).toBe('#ff0000');
+    expect(parseColorInput('hsl(120, 100%, 50%)')).toBe('#00ff00');
+    expect(parseColorInput('Base #3a86ff selected')).toBe('#3a86ff');
+    expect(parseColorInput('')).toBeNull();
+    expect(parseColorInput('not a color')).toBeNull();
+    expect(parseColorInput('#12345')).toBeNull();
+    expect(parseColorInput('rgb(300, 0, 0)')).toBeNull();
+    expect(parseColorInput('hsl(0, 120%, 50%)')).toBeNull();
   });
 });

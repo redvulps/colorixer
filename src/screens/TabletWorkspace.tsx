@@ -5,7 +5,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ColorSliders } from '@/src/components/ColorSliders';
 import { ColorWheel } from '@/src/components/ColorWheel';
 import { CopySheet } from '@/src/components/CopySheet';
-import { ColorIcon, ExpandIcon, FileIcon, GearIcon, PalettesIcon } from '@/src/components/icons';
+import {
+  ColorIcon,
+  ExpandIcon,
+  FileIcon,
+  GearIcon,
+  PalettesIcon,
+  StudioIcon,
+} from '@/src/components/icons';
 import { PaletteSheet } from '@/src/components/PaletteSheet';
 import {
   CopyField,
@@ -37,6 +44,7 @@ import {
 import { useHeldTopInset } from '@/src/hooks/useTopInset';
 import { t } from '@/src/i18n';
 import { SettingsView } from '@/src/screens/SettingsScreen';
+import { StudioView } from '@/src/screens/StudioScreen';
 import { type ImagePalette, type SavedPalette, usePalette } from '@/src/state/palettes';
 import { fonts, iconTone, radius, colors as tokens, type } from '@/src/theme/tokens';
 import {
@@ -64,11 +72,11 @@ export function tabletToastBottom(insetBottom: number): number {
 
 const exportLabel = (format: ExportFormat) => (format === 'ase' ? 'Adobe ASE' : 'Procreate');
 
-type TabletView = 'color' | 'palettes' | 'settings';
+type TabletView = 'color' | 'studio' | 'palettes' | 'settings';
 
 /**
- * Tablet held upright: Color, Palettes and Settings picked at the top. In Color the wheel takes
- * the left, the controls a column on the right, and the palette runs edge to edge along the
+ * Tablet held upright: Color, Studio, Palettes and Settings picked at the top. In Color the wheel
+ * takes the left, the controls a column on the right, and the palette runs edge to edge along the
  * bottom.
  */
 export function TabletWorkspace() {
@@ -83,6 +91,7 @@ export function TabletWorkspace() {
     setHsv,
     setHarmony,
     useImage: applyImage,
+    shadeColor,
     save,
     load,
   } = usePalette();
@@ -162,6 +171,13 @@ export function TabletWorkspace() {
             label={t('tab.color')}
             selected={view === 'color'}
             onPress={() => setView('color')}
+          />
+          <SwitchButton
+            testID="view-studio"
+            icon={StudioIcon}
+            label={t('tab.studio')}
+            selected={view === 'studio'}
+            onPress={() => setView('studio')}
           />
           <SwitchButton
             testID="view-palettes"
@@ -269,13 +285,19 @@ export function TabletWorkspace() {
                 colors={colors}
                 height={BAND}
                 radius={0}
-                labels
+                labels={colors.length <= 5}
                 onPressColor={copy}
                 onLongPressColor={setCopyColor}
               />
             </View>
           </View>
         </>
+      ) : view === 'studio' ? (
+        <StudioView
+          layout="tablet"
+          bottomInset={insets.bottom}
+          onApplied={() => setView('color')}
+        />
       ) : view === 'settings' ? (
         <SettingsView bottomInset={insets.bottom} />
       ) : (
@@ -339,7 +361,14 @@ export function TabletWorkspace() {
 
       <PaletteSheet palette={selected} onClose={() => setSelected(null)} />
 
-      <CopySheet color={copyColor} onClose={() => setCopyColor(null)} />
+      <CopySheet
+        color={copyColor}
+        onClose={() => setCopyColor(null)}
+        onShade={(hex) => {
+          shadeColor(hex);
+          setView('studio');
+        }}
+      />
       <ImagePaletteView ref={imageFlow} layout="sheet" onUse={onUseImage} />
     </View>
   );
@@ -407,8 +436,8 @@ const styles = StyleSheet.create({
     height: 36,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
+    gap: 6,
+    paddingHorizontal: 10,
     borderRadius: radius.sm,
   },
   switchButtonOn: {

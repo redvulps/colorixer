@@ -155,6 +155,17 @@ describe('Desktop workspace controls', () => {
     expect(Clipboard.setStringAsync).toHaveBeenLastCalledWith('rgb(255 38 0)');
   });
 
+  it('opens Studio from the top switch and from Shade this color in Copy menu', async () => {
+    await renderWithProviders(<DesktopWorkspace />);
+    await fireEvent.press(screen.getByTestId('swatch-more-#ff2600'), pressAt);
+    await fireEvent.press(screen.getByTestId('shade-this-color'));
+    expect(screen.getByTestId('studio-screen')).toBeOnTheScreen();
+    expect(screen.getByTestId('studio-hex-input').props.value).toBe('#ff2600');
+
+    await fireEvent.press(screen.getByTestId('studio-use-ramp'));
+    expect(screen.getByText('Shading · Warm light · 9 colors')).toBeOnTheScreen();
+  });
+
   it('copies a palette color as HEX from its menu', async () => {
     await renderWithProviders(<DesktopWorkspace />);
     await fireEvent.press(screen.getByTestId('swatch-more-#ff2600'), pressAt);

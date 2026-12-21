@@ -1,3 +1,4 @@
+import { useRouter } from 'expo-router';
 import React, { useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
@@ -48,8 +49,10 @@ export function ColorScreen() {
     setHsv,
     setHarmony,
     useImage: applyImage,
+    shadeColor,
     save,
   } = usePalette();
+  const router = useRouter();
   const toast = useToast();
   const copy = useCopy();
   const { width } = useWindowDimensions();
@@ -139,13 +142,19 @@ export function ColorScreen() {
                   onLongPressColor={setCopyColor}
                 />
               </View>
-              <View style={styles.hexRow}>
-                {colors.map((color, i) => (
-                  <Text key={`${color}-${i}`} style={styles.hex}>
-                    {color}
-                  </Text>
-                ))}
-              </View>
+              {colors.length <= 5 ? (
+                <View style={styles.hexRow}>
+                  {colors.map((color, i) => (
+                    <Text key={`${color}-${i}`} style={styles.hex}>
+                      {color}
+                    </Text>
+                  ))}
+                </View>
+              ) : (
+                <Text style={styles.stripCaption}>
+                  {`${t('common.colors', { count: colors.length })} · ${t('copy.hint')}`}
+                </Text>
+              )}
             </View>
           </View>
         </View>
@@ -189,7 +198,14 @@ export function ColorScreen() {
         />
       </BottomSheet>
 
-      <CopySheet color={copyColor} onClose={() => setCopyColor(null)} />
+      <CopySheet
+        color={copyColor}
+        onClose={() => setCopyColor(null)}
+        onShade={(hex) => {
+          shadeColor(hex);
+          router.navigate('/studio');
+        }}
+      />
       <ImagePaletteView ref={imageFlow} layout="screen" onUse={onUseImage} />
     </View>
   );
@@ -254,5 +270,10 @@ const styles = StyleSheet.create({
     flex: 1,
     textAlign: 'center',
     color: tokens.textMuted,
+  },
+  stripCaption: {
+    ...type.caption,
+    color: tokens.textMuted,
+    textAlign: 'center',
   },
 });

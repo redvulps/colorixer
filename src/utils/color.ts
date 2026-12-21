@@ -91,6 +91,57 @@ export function hsvString(hex: string): string {
   return `hsv(${Math.round(h)}, ${Math.round(s * 100)}%, ${Math.round(v * 100)}%)`;
 }
 
+/** Parses a hex, rgb(), or hsl() string (including embedded #rrggbb) into lowercase #rrggbb */
+export function parseColorInput(raw: string): string | null {
+  const cleaned = raw
+    .trim()
+    .replace(/^['"`]+|['"`]+$/g, '')
+    .replace(/[;,]+$/, '')
+    .trim();
+  if (!cleaned) return null;
+
+  const bareHex = cleaned.match(/^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/);
+  if (bareHex) {
+    const digits = bareHex[1].toLowerCase();
+    if (digits.length === 3) {
+      return `#${digits[0]}${digits[0]}${digits[1]}${digits[1]}${digits[2]}${digits[2]}`;
+    }
+    return `#${digits.slice(0, 6)}`;
+  }
+
+  const rgbMatch = cleaned.match(
+    /^rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})(?:\s*[,/]\s*[\d.]+%?)?\s*\)$/i,
+  );
+  if (rgbMatch) {
+    const [r, g, b] = [Number(rgbMatch[1]), Number(rgbMatch[2]), Number(rgbMatch[3])];
+    if (r <= 255 && g <= 255 && b <= 255) {
+      return chroma.rgb(r, g, b).hex().toLowerCase();
+    }
+    return null;
+  }
+
+  const hslMatch = cleaned.match(
+    /^hsla?\(\s*(-?\d+(?:\.\d+)?)(?:deg)?[\s,]+(\d+(?:\.\d+)?)%[\s,]+(\d+(?:\.\d+)?)%(?:\s*[,/]\s*[\d.]+%?)?\s*\)$/i,
+  );
+  if (hslMatch) {
+    const h = ((Number(hslMatch[1]) % 360) + 360) % 360;
+    const s = Number(hslMatch[2]);
+    const l = Number(hslMatch[3]);
+    if (s <= 100 && l <= 100) {
+      return chroma
+        .hsl(h, s / 100, l / 100)
+        .hex()
+        .toLowerCase();
+    }
+    return null;
+  }
+
+  const embedded = cleaned.match(/#([0-9a-fA-F]{6})\b/);
+  if (embedded) return `#${embedded[1].toLowerCase()}`;
+
+  return null;
+}
+
 /** Text color that stays readable on top of a swatch */
 export function inkOn(hex: string): string {
   return chroma(hex).luminance() > 0.3 ? '#111318' : '#FFFFFF';

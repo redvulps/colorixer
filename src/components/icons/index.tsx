@@ -96,6 +96,15 @@ export const CopyIcon = (p: IconProps) => (
   </StrokeIcon>
 );
 
+export const PasteIcon = (p: IconProps) => (
+  <StrokeIcon {...p}>
+    <Rect x={8} y={2} width={8} height={4} rx={1} />
+    <Path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+    <Path d="M9 12h6" />
+    <Path d="M9 16h4" />
+  </StrokeIcon>
+);
+
 export const ChevronDownIcon = (p: IconProps) => (
   <StrokeIcon {...p}>
     <Path d="M6 9l6 6 6-6" />
@@ -106,6 +115,13 @@ export const ColorIcon = ({ color = iconTone.secondary, ...p }: IconProps) => (
   <StrokeIcon color={color} {...p}>
     <Circle cx={12} cy={12} r={8.5} />
     <Circle cx={12} cy={12} r={2.5} fill={color} />
+  </StrokeIcon>
+);
+
+export const StudioIcon = ({ color = iconTone.secondary, ...p }: IconProps) => (
+  <StrokeIcon color={color} {...p}>
+    <Circle cx={12} cy={12} r={8.5} />
+    <Path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill={color} stroke="none" />
   </StrokeIcon>
 );
 

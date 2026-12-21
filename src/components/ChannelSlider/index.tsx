@@ -31,22 +31,39 @@ interface ChannelSliderProps {
   stops: string[];
   /** New value of the channel: degrees for hue, 0-1 for the others */
   onChange: (value: number) => void;
+  /** Tighter row height, track, thumb, and value box for Studio pickers */
+  compact?: boolean;
+  /** Prefix for SVG LinearGradient id to avoid collisions when mounted twice */
+  idPrefix?: string;
+  /** Prefix for testIDs (slider and value field) */
+  testIDPrefix?: string;
 }
 
-export function ChannelSlider({ channel, value, stops, onChange }: ChannelSliderProps) {
+export function ChannelSlider({
+  channel,
+  value,
+  stops,
+  onChange,
+  compact = false,
+  idPrefix = 'track',
+  testIDPrefix = '',
+}: ChannelSliderProps) {
   const max = channel === 'h' ? 360 : 1;
+  const thumbSize = compact ? 18 : THUMB;
+  const rowHeight = compact ? 28 : 34;
+  const trackHeight = compact ? 8 : 10;
   const [width, setWidth] = useState(0);
   const [draft, setDraft] = useState<string | null>(null);
 
-  const latest = useRef({ width, max, onChange });
-  latest.current = { width, max, onChange };
+  const latest = useRef({ width, max, thumbSize, onChange });
+  latest.current = { width, max, thumbSize, onChange };
   const origin = useRef(0);
 
   const responder = useMemo(() => {
     const pick = (x: number) => {
-      const { width: w, max: m, onChange: change } = latest.current;
-      if (w <= THUMB) return;
-      const fraction = Math.min(Math.max((x - THUMB / 2) / (w - THUMB), 0), 1);
+      const { width: w, max: m, thumbSize: ts, onChange: change } = latest.current;
+      if (w <= ts) return;
+      const fraction = Math.min(Math.max((x - ts / 2) / (w - ts), 0), 1);
       // Hue stops just short of 360 so it doesn't wrap back to 0 at the end of the track
       change(m === 360 ? Math.min(fraction * 360, 359.99) : fraction);
     };
@@ -83,13 +100,14 @@ export function ChannelSlider({ channel, value, stops, onChange }: ChannelSlider
 
   const fraction = value / max;
   const label = channel.toUpperCase();
+  const gradId = `${idPrefix}-${channel}`;
 
   return (
-    <View style={styles.row}>
-      <Text style={styles.label}>{label}</Text>
+    <View style={[styles.row, compact && styles.rowCompact]}>
+      <Text style={[styles.label, compact && styles.labelCompact]}>{label}</Text>
       <View
-        testID={`slider-${channel}`}
-        style={styles.hitArea}
+        testID={`${testIDPrefix}slider-${channel}`}
+        style={[styles.hitArea, { height: rowHeight }]}
         onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}
         accessible
         accessibilityRole="adjustable"
@@ -100,25 +118,39 @@ export function ChannelSlider({ channel, value, stops, onChange }: ChannelSlider
         {...responder.panHandlers}
       >
         {width > 0 && (
-          <Svg width={width} height={10} pointerEvents="none">
+          <Svg width={width} height={trackHeight} pointerEvents="none">
             <Defs>
-              <LinearGradient id={`track-${channel}`} x1="0" y1="0" x2="1" y2="0">
+              <LinearGradient id={gradId} x1="0" y1="0" x2="1" y2="0">
                 {stops.map((color, i) => (
                   <Stop key={i} offset={i / (stops.length - 1)} stopColor={color} />
                 ))}
               </LinearGradient>
             </Defs>
-            <Rect width={width} height={10} rx={5} fill={`url(#track-${channel})`} />
+            <Rect
+              width={width}
+              height={trackHeight}
+              rx={trackHeight / 2}
+              fill={`url(#${gradId})`}
+            />
           </Svg>
         )}
         <View
           pointerEvents="none"
-          style={[styles.thumb, { left: fraction * Math.max(width - THUMB, 0) }]}
+          style={[
+            styles.thumb,
+            {
+              top: (rowHeight - thumbSize) / 2,
+              width: thumbSize,
+              height: thumbSize,
+              borderRadius: thumbSize / 2,
+              left: fraction * Math.max(width - thumbSize, 0),
+            },
+          ]}
         />
       </View>
       <TextInput
-        testID={`value-${channel}`}
-        style={styles.field}
+        testID={`${testIDPrefix}value-${channel}`}
+        style={[styles.field, compact && styles.fieldCompact]}
         value={draft ?? display(channel, value)}
         onFocus={() => setDraft(String(Math.round(channel === 'h' ? value : value * 100)))}
         onChangeText={setDraft}
@@ -141,10 +173,17 @@ const styles = StyleSheet.create({
     gap: 14,
     height: 34,
   },
+  rowCompact: {
+    gap: 10,
+    height: 28,
+  },
   label: {
     ...type.monoValue,
     color: colors.textMuted,
     width: 14,
+  },
+  labelCompact: {
+    ...type.monoSmall,
   },
   hitArea: {
     flex: 1,
@@ -172,5 +211,14 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceField,
     color: colors.textPrimary,
     textAlign: 'right',
+  },
+  fieldCompact: {
+    ...type.monoTiny,
+    width: 54,
+    height: 28,
+    paddingHorizontal: 8,
+    paddingVertical: 0,
+    borderRadius: 8,
+    textAlign: 'center',
   },
 });

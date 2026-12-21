@@ -1,11 +1,18 @@
 import React, { useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ColorSliders, SLIDERS_HEADER } from '@/src/components/ColorSliders';
 import { ColorWheel } from '@/src/components/ColorWheel';
 import { CopyActions } from '@/src/components/CopySheet';
-import { ExpandIcon, FileIcon, GearIcon, TrashIcon } from '@/src/components/icons';
+import {
+  ColorIcon,
+  ExpandIcon,
+  FileIcon,
+  GearIcon,
+  StudioIcon,
+  TrashIcon,
+} from '@/src/components/icons';
 import {
   Button,
   CopyField,
@@ -37,6 +44,7 @@ import {
 import { useHeldTopInset } from '@/src/hooks/useTopInset';
 import { t } from '@/src/i18n';
 import { SettingsDialog } from '@/src/screens/SettingsScreen';
+import { StudioView } from '@/src/screens/StudioScreen';
 import { MIN_BOTTOM_SAFE, PREVIEW_HEADER } from '@/src/screens/TabletWorkspace';
 import {
   type ImagePalette,
@@ -84,6 +92,7 @@ export function DesktopWorkspace() {
     setHsv,
     setHarmony,
     useImage: applyImage,
+    shadeColor,
     save,
     load,
     remove,
@@ -94,6 +103,7 @@ export function DesktopWorkspace() {
   // Zero in a browser; on a tablet, the system bars the workspace has to stay clear of
   const insets = useSafeAreaInsets();
   const [menu, setMenu] = useState<Menu | null>(null);
+  const [view, setView] = useState<'color' | 'studio'>('color');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [fullOpen, setFullOpen] = useState(false);
   const [fullOrigin, setFullOrigin] = useState<Rect | null>(null);
@@ -171,6 +181,48 @@ export function DesktopWorkspace() {
       >
         <LogoMark />
         <Text style={styles.brand}>Colorixer</Text>
+        <View style={styles.modeSwitch} accessibilityRole="tablist">
+          <Pressable
+            testID="view-color"
+            accessibilityRole="tab"
+            accessibilityState={{ selected: view === 'color' }}
+            onPress={() => setView('color')}
+            style={[styles.modeBtn, view === 'color' && styles.modeBtnOn]}
+          >
+            <ColorIcon
+              size={16}
+              color={view === 'color' ? tokens.textOnPrimary : tokens.textMuted}
+            />
+            <Text
+              style={[
+                type.labelButton,
+                { color: view === 'color' ? tokens.textOnPrimary : tokens.textMuted },
+              ]}
+            >
+              {t('tab.color')}
+            </Text>
+          </Pressable>
+          <Pressable
+            testID="view-studio"
+            accessibilityRole="tab"
+            accessibilityState={{ selected: view === 'studio' }}
+            onPress={() => setView('studio')}
+            style={[styles.modeBtn, view === 'studio' && styles.modeBtnOn]}
+          >
+            <StudioIcon
+              size={16}
+              color={view === 'studio' ? tokens.textOnPrimary : tokens.textMuted}
+            />
+            <Text
+              style={[
+                type.labelButton,
+                { color: view === 'studio' ? tokens.textOnPrimary : tokens.textMuted },
+              ]}
+            >
+              {t('tab.studio')}
+            </Text>
+          </Pressable>
+        </View>
         <Text style={styles.crumb}>
           / {t('tab.palettes')} /{' '}
           <Text style={styles.crumbName}>{current?.name ?? t('palette.untitled')}</Text>
@@ -198,115 +250,140 @@ export function DesktopWorkspace() {
         />
       </View>
 
-      <View style={styles.columns}>
-        <ScrollView
-          style={[styles.sidebar, { width: SIDEBAR + insets.left }]}
-          contentContainerStyle={[
-            styles.sidebarContent,
-            { paddingLeft: 12 + insets.left, paddingBottom: 18 + insets.bottom },
-          ]}
-        >
-          <Overline style={styles.sidebarLabel}>{t('section.harmony')}</Overline>
-          <View testID="harmony-selector">
-            {HARMONIES.map(({ key }) => (
-              <HarmonyRow
-                key={key}
-                harmony={key}
-                count={harmonyColors(key, base).length}
-                selected={key === activeHarmony}
-                onPress={() => setHarmony(key)}
-              />
-            ))}
-          </View>
-          <Overline style={[styles.sidebarLabel, styles.sidebarLabelGap]}>
-            {t('section.savedPalettes')}
-          </Overline>
-          {saved.length > 0 ? (
-            saved.map((palette) => (
-              <SavedRow
-                key={palette.id}
-                palette={palette}
-                selected={palette.id === current?.id}
-                onPress={() => load(palette.id)}
-                onMore={(e) => setMenu({ kind: 'saved', at: pointFromEvent(e), palette })}
-              />
-            ))
-          ) : (
-            <Text style={styles.sidebarEmpty}>{t('section.savedEmpty')}</Text>
-          )}
-        </ScrollView>
+      {view === 'studio' ? (
+        <StudioView
+          layout="desktop"
+          bottomInset={insets.bottom}
+          onApplied={() => setView('color')}
+        />
+      ) : (
+        <View style={styles.columns}>
+          <ScrollView
+            style={[styles.sidebar, { width: SIDEBAR + insets.left }]}
+            contentContainerStyle={[
+              styles.sidebarContent,
+              { paddingLeft: 12 + insets.left, paddingBottom: 18 + insets.bottom },
+            ]}
+          >
+            <Overline style={styles.sidebarLabel}>{t('section.harmony')}</Overline>
+            <View testID="harmony-selector">
+              {HARMONIES.map(({ key }) => (
+                <HarmonyRow
+                  key={key}
+                  harmony={key}
+                  count={harmonyColors(key, base).length}
+                  selected={key === activeHarmony}
+                  onPress={() => setHarmony(key)}
+                />
+              ))}
+            </View>
+            <Overline style={[styles.sidebarLabel, styles.sidebarLabelGap]}>
+              {t('section.savedPalettes')}
+            </Overline>
+            {saved.length > 0 ? (
+              saved.map((palette) => (
+                <SavedRow
+                  key={palette.id}
+                  palette={palette}
+                  selected={palette.id === current?.id}
+                  onPress={() => load(palette.id)}
+                  onMore={(e) => setMenu({ kind: 'saved', at: pointFromEvent(e), palette })}
+                />
+              ))
+            ) : (
+              <Text style={styles.sidebarEmpty}>{t('section.savedEmpty')}</Text>
+            )}
+          </ScrollView>
 
-        <ScrollView
-          style={styles.canvas}
-          contentContainerStyle={[styles.canvasContent, { paddingBottom: 24 + insets.bottom }]}
-        >
-          <ColorWheel
-            size={wheelSize}
-            hsv={hsv}
-            colors={colors}
-            onChange={(h, s) => setHsv([h, s, hsv[2]])}
-          />
-          <ColorSliders style={{ width: sliderWidth }} />
-        </ScrollView>
+          <ScrollView
+            style={styles.canvas}
+            contentContainerStyle={[styles.canvasContent, { paddingBottom: 24 + insets.bottom }]}
+          >
+            <ColorWheel
+              size={wheelSize}
+              hsv={hsv}
+              colors={colors}
+              onChange={(h, s) => setHsv([h, s, hsv[2]])}
+            />
+            <ColorSliders style={{ width: sliderWidth }} />
+          </ScrollView>
 
-        <ScrollView
-          style={[styles.inspector, { width: INSPECTOR + insets.right }]}
-          contentContainerStyle={[
-            styles.inspectorContent,
-            { paddingBottom: Math.max(insets.bottom, MIN_BOTTOM_SAFE) },
-          ]}
-        >
-          <View style={[styles.inspectorTop, { paddingRight: 18 + insets.right }]}>
-            <View style={styles.section}>
-              <Overline>{t('section.baseColor')}</Overline>
-              <View style={[styles.baseSwatch, { backgroundColor: base }]}>
-                <Text style={[styles.baseHex, { color: inkOn(base) }]}>{base}</Text>
+          <ScrollView
+            style={[styles.inspector, { width: INSPECTOR + insets.right }]}
+            contentContainerStyle={[
+              styles.inspectorContent,
+              { paddingBottom: Math.max(insets.bottom, MIN_BOTTOM_SAFE) },
+            ]}
+          >
+            <View style={[styles.inspectorTop, { paddingRight: 18 + insets.right }]}>
+              <View style={styles.section}>
+                <Overline>{t('section.baseColor')}</Overline>
+                <View style={[styles.baseSwatch, { backgroundColor: base }]}>
+                  <Text style={[styles.baseHex, { color: inkOn(base) }]}>{base}</Text>
+                </View>
+                <CopyField label="HEX" value={base} onCopy={() => copy(base)} />
+                <CopyField
+                  label="RGB"
+                  value={rgbString(base)}
+                  onCopy={() => copy(rgbString(base))}
+                />
+                <CopyField
+                  label="HSL"
+                  value={hslString(base)}
+                  onCopy={() => copy(hslString(base))}
+                />
+                <CopyField
+                  label="HSV"
+                  value={hsvString(base)}
+                  onCopy={() => copy(hsvString(base))}
+                />
               </View>
-              <CopyField label="HEX" value={base} onCopy={() => copy(base)} />
-              <CopyField label="RGB" value={rgbString(base)} onCopy={() => copy(rgbString(base))} />
-              <CopyField label="HSL" value={hslString(base)} onCopy={() => copy(hslString(base))} />
-              <CopyField label="HSV" value={hsvString(base)} onCopy={() => copy(hsvString(base))} />
+
+              <View style={styles.exportSection}>
+                <Overline>{t('common.export')}</Overline>
+                {EXPORT_FORMATS.map(({ format, ext }) => (
+                  <ExportOption
+                    key={format}
+                    label={exportLabel(format)}
+                    ext={ext}
+                    onPress={() => onExport(format)}
+                  />
+                ))}
+              </View>
             </View>
 
-            <View style={styles.exportSection}>
-              <Overline>{t('common.export')}</Overline>
-              {EXPORT_FORMATS.map(({ format, ext }) => (
-                <ExportOption
-                  key={format}
-                  label={exportLabel(format)}
-                  ext={ext}
-                  onPress={() => onExport(format)}
-                />
-              ))}
-            </View>
-          </View>
-
-          {/* Like the band of an upright tablet, turned down the column: the colors take the
+            {/* Like the band of an upright tablet, turned down the column: the colors take the
               rest of the height and run from the inspector's edge to the window's */}
-          <View style={styles.paletteSection}>
-            <View style={[styles.paletteHeader, { paddingRight: 12 + insets.right }]}>
-              <Overline style={styles.paletteName}>{paletteName}</Overline>
-              <PillIconButton
-                testID="fullscreen-button"
-                icon={ExpandIcon}
-                accessibilityLabel={t('fullscreen.show')}
-                onPress={openFull}
-              />
-            </View>
-            <View ref={bandsRef} collapsable={false} testID="generated-colors" style={styles.bands}>
-              {colors.map((color, i) => (
-                <PaletteBand
-                  key={`${color}-${i}`}
-                  color={color}
-                  insetRight={insets.right}
-                  onPress={() => copy(color)}
-                  onMore={(e) => setMenu({ kind: 'color', at: pointFromEvent(e), color })}
+            <View style={styles.paletteSection}>
+              <View style={[styles.paletteHeader, { paddingRight: 12 + insets.right }]}>
+                <Overline style={styles.paletteName}>{paletteName}</Overline>
+                <PillIconButton
+                  testID="fullscreen-button"
+                  icon={ExpandIcon}
+                  accessibilityLabel={t('fullscreen.show')}
+                  onPress={openFull}
                 />
-              ))}
+              </View>
+              <View
+                ref={bandsRef}
+                collapsable={false}
+                testID="generated-colors"
+                style={styles.bands}
+              >
+                {colors.map((color, i) => (
+                  <PaletteBand
+                    key={`${color}-${i}`}
+                    color={color}
+                    insetRight={insets.right}
+                    onPress={() => copy(color)}
+                    onMore={(e) => setMenu({ kind: 'color', at: pointFromEvent(e), color })}
+                  />
+                ))}
+              </View>
             </View>
-          </View>
-        </ScrollView>
-      </View>
+          </ScrollView>
+        </View>
+      )}
 
       <PopoverMenu
         testID="export-menu"
@@ -359,11 +436,22 @@ export function DesktopWorkspace() {
       <PopoverMenu
         testID="copy-menu"
         at={menu?.kind === 'color' ? menu.at : null}
-        items={4}
+        items={5}
         width={320}
         onClose={closeMenu}
       >
-        {menu?.kind === 'color' && <CopyActions compact color={menu.color} onCopy={onCopy} />}
+        {menu?.kind === 'color' && (
+          <CopyActions
+            compact
+            color={menu.color}
+            onCopy={onCopy}
+            onShade={(hex) => {
+              closeMenu();
+              shadeColor(hex);
+              setView('studio');
+            }}
+          />
+        )}
       </PopoverMenu>
       <PaletteFullscreen
         testID="palette-fullscreen"
@@ -401,6 +489,25 @@ const styles = StyleSheet.create({
     ...type.titleApp,
     fontSize: 19,
     color: tokens.textStrong,
+  },
+  modeSwitch: {
+    flexDirection: 'row',
+    gap: 4,
+    padding: 3,
+    marginLeft: 6,
+    borderRadius: radius.md,
+    backgroundColor: tokens.surfaceRaised,
+  },
+  modeBtn: {
+    height: 32,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    borderRadius: radius.sm,
+  },
+  modeBtnOn: {
+    backgroundColor: tokens.surfaceSegmentOn,
   },
   crumb: {
     ...type.bodyDefault,

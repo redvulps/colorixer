@@ -3,7 +3,7 @@ import React from 'react';
 import { StyleSheet, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ColorIcon, GearIcon, PalettesIcon } from '@/src/components/icons';
+import { ColorIcon, GearIcon, PalettesIcon, StudioIcon } from '@/src/components/icons';
 import { TabButton, ToastProvider } from '@/src/components/ui';
 import { layoutFor } from '@/src/hooks/useLayout';
 import { t } from '@/src/i18n';
@@ -12,9 +12,9 @@ import { useLanguage } from '@/src/state/language';
 import { colors, control } from '@/src/theme/tokens';
 
 /**
- * Color, Palettes and Settings tabs. On wide windows the index route shows the three-column
- * workspace, and on an upright tablet the tablet layout, which switches its views itself; both
- * hide the tab bar.
+ * Color, Studio, Palettes and Settings tabs. On wide windows the index route shows the
+ * three-column workspace, and on an upright tablet the tablet layout, which switches its views
+ * itself; both hide the tab bar.
  */
 export default function TabsLayout() {
   // The tab labels follow the language picked in Settings
@@ -40,6 +40,9 @@ export default function TabsLayout() {
           <TabTrigger name="index" href="/" asChild>
             <TabButton testID="tab-color" label={t('tab.color')} icon={ColorIcon} />
           </TabTrigger>
+          <TabTrigger name="studio" href="/studio" asChild>
+            <TabButton testID="tab-studio" label={t('tab.studio')} icon={StudioIcon} />
+          </TabTrigger>
           <TabTrigger name="palettes" href="/palettes" asChild>
             <TabButton testID="tab-palettes" label={t('tab.palettes')} icon={PalettesIcon} />
           </TabTrigger>
@@ -59,9 +62,9 @@ const styles = StyleSheet.create({
   },
   bar: {
     flexDirection: 'row',
-    gap: 12,
+    gap: 6,
     paddingTop: 8,
-    paddingHorizontal: 24,
+    paddingHorizontal: 12,
     borderTopWidth: 1,
     borderTopColor: colors.lineSubtle,
     backgroundColor: colors.bgApp,

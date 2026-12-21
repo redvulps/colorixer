@@ -15,6 +15,7 @@ import { harmonyColors, harmonyLabel, hexToHsv, type Hsv, hsvToHex } from '@/src
 import type { ColorHarmonyType } from '@/src/utils/colorUtils';
 import { type ImageMood, moodLabel } from '@/src/utils/extract';
 import { type LegacyHarmony, legacyHarmonyColors } from '@/src/utils/harmonies/legacy';
+import type { StudioPalette, StudioSource, StudioTool } from '@/src/utils/studio';
 
 export const STORAGE_KEY = 'colorixer:palettes:v1';
 export const SLIDER_MODE_KEY = 'colorixer:slider-mode:v1';
@@ -32,6 +33,8 @@ export interface SavedPalette {
   colors: string[];
   /** Set when the colors came from an image, in this mood */
   mood?: ImageMood;
+  /** Set when the colors came from Studio */
+  studio?: StudioSource;
   /** ISO date */
   createdAt: string;
 }
@@ -52,6 +55,12 @@ interface State {
   currentId: string | null;
   /** Palette taken from an image, until the color or harmony changes */
   image: ImagePalette | null;
+  /** Palette generated in Studio, until the color or harmony changes */
+  studio: StudioPalette | null;
+  /** Active tool inside the Studio tab */
+  studioTool: StudioTool;
+  /** Color pinned specifically for Shading via "Shade this color" shortcut */
+  studioBase: string | null;
   saved: SavedPalette[];
   hydrated: boolean;
 }
@@ -61,6 +70,10 @@ type Action =
   | { type: 'setHarmony'; harmony: ColorHarmonyType }
   | { type: 'setSliderMode'; mode: SliderMode }
   | { type: 'useImage'; image: ImagePalette }
+  | { type: 'useStudio'; palette: StudioPalette }
+  | { type: 'setStudioTool'; tool: StudioTool }
+  | { type: 'setStudioBase'; color: string }
+  | { type: 'shadeColor'; color: string }
   | { type: 'save'; palette: SavedPalette }
   | { type: 'load'; id: string }
   | { type: 'remove'; id: string }
@@ -72,6 +85,9 @@ const initialState: State = {
   sliderMode: 'hsv',
   currentId: null,
   image: null,
+  studio: null,
+  studioTool: 'shading',
+  studioBase: null,
   saved: [],
   hydrated: false,
 };
@@ -79,18 +95,41 @@ const initialState: State = {
 function reducer(state: State, action: Action): State {
   switch (action.type) {
     case 'setHsv':
-      return { ...state, hsv: action.hsv, currentId: null, image: null };
+      return {
+        ...state,
+        hsv: action.hsv,
+        currentId: null,
+        image: null,
+        studio: null,
+        studioBase: null,
+      };
     case 'setHarmony':
-      return action.harmony === state.harmony && !state.image
+      return action.harmony === state.harmony && !state.image && !state.studio
         ? state
-        : { ...state, harmony: action.harmony, currentId: null, image: null };
+        : { ...state, harmony: action.harmony, currentId: null, image: null, studio: null };
     case 'useImage':
       return {
         ...state,
         hsv: hexToHsv(action.image.colors[0]),
         image: action.image,
+        studio: null,
+        studioBase: null,
         currentId: null,
       };
+    case 'useStudio':
+      return {
+        ...state,
+        hsv: hexToHsv(action.palette.base),
+        studio: action.palette,
+        image: null,
+        currentId: null,
+      };
+    case 'setStudioTool':
+      return { ...state, studioTool: action.tool };
+    case 'setStudioBase':
+      return { ...state, studioBase: action.color };
+    case 'shadeColor':
+      return { ...state, studioBase: action.color, studioTool: 'shading' };
     case 'setSliderMode':
       return { ...state, sliderMode: action.mode };
     case 'save':
@@ -104,6 +143,8 @@ function reducer(state: State, action: Action): State {
         harmony: palette.harmony,
         currentId: palette.id,
         image: null,
+        studio: null,
+        studioBase: null,
       };
     }
     case 'remove':
@@ -158,6 +199,12 @@ interface PaletteContextValue {
   kind: string;
   /** Palette taken from an image, while it is open */
   image: ImagePalette | null;
+  /** Palette generated in Studio, while it is open */
+  studio: StudioPalette | null;
+  /** Active tool inside Studio */
+  studioTool: StudioTool;
+  /** Optional color pinned specifically for Shading */
+  studioBase: string | null;
   sliderMode: SliderMode;
   /** Base color as hex */
   base: string;
@@ -170,6 +217,10 @@ interface PaletteContextValue {
   setHarmony: (harmony: ColorHarmonyType) => void;
   setSliderMode: (mode: SliderMode) => void;
   useImage: (image: ImagePalette) => void;
+  useStudio: (palette: StudioPalette) => void;
+  setStudioTool: (tool: StudioTool) => void;
+  setStudioBase: (color: string) => void;
+  shadeColor: (color: string) => void;
   save: () => SavedPalette;
   load: (id: string) => SavedPalette | null;
   remove: (id: string) => void;
@@ -221,14 +272,18 @@ export function PaletteProvider({ children }: { children: React.ReactNode }) {
   const current = state.saved.find((p) => p.id === state.currentId) ?? null;
   // An open saved palette shows the colors it was saved with
   const computed = useMemo(() => harmonyColors(state.harmony, base), [state.harmony, base]);
-  const colors = current?.colors ?? state.image?.colors ?? computed;
-  const fromImage = current ? !!current.mood : !!state.image;
-  const activeHarmony = fromImage ? null : state.harmony;
+  const colors = current?.colors ?? state.image?.colors ?? state.studio?.colors ?? computed;
+  const hasCustomSource = current
+    ? !!(current.mood || current.studio)
+    : !!(state.image || state.studio);
+  const activeHarmony = hasCustomSource ? null : state.harmony;
   const kind = current
     ? paletteLabel(current)
     : state.image
       ? t('palette.fromImage', { mood: moodLabel(state.image.mood) })
-      : harmonyLabel(state.harmony);
+      : state.studio
+        ? studioLabel(state.studio.source)
+        : harmonyLabel(state.harmony);
 
   const setHsv = useCallback((hsv: Hsv) => dispatch({ type: 'setHsv', hsv }), []);
   const setHarmony = useCallback(
@@ -247,6 +302,19 @@ export function PaletteProvider({ children }: { children: React.ReactNode }) {
     (image: ImagePalette) => dispatch({ type: 'useImage', image }),
     [],
   );
+  const applyStudio = useCallback(
+    (palette: StudioPalette) => dispatch({ type: 'useStudio', palette }),
+    [],
+  );
+  const setStudioTool = useCallback(
+    (tool: StudioTool) => dispatch({ type: 'setStudioTool', tool }),
+    [],
+  );
+  const setStudioBase = useCallback(
+    (color: string) => dispatch({ type: 'setStudioBase', color }),
+    [],
+  );
+  const shadeColor = useCallback((color: string) => dispatch({ type: 'shadeColor', color }), []);
   const save = useCallback(() => {
     const palette: SavedPalette = {
       id: newId(),
@@ -255,11 +323,12 @@ export function PaletteProvider({ children }: { children: React.ReactNode }) {
       base,
       colors,
       ...(state.image && { mood: state.image.mood }),
+      ...(state.studio && { studio: state.studio.source }),
       createdAt: new Date().toISOString(),
     };
     dispatch({ type: 'save', palette });
     return palette;
-  }, [state.saved, state.harmony, state.image, base, colors]);
+  }, [state.saved, state.harmony, state.image, state.studio, base, colors]);
   const load = useCallback(
     (id: string) => {
       dispatch({ type: 'load', id });
@@ -277,6 +346,9 @@ export function PaletteProvider({ children }: { children: React.ReactNode }) {
       activeHarmony,
       kind,
       image: state.image,
+      studio: state.studio,
+      studioTool: state.studioTool,
+      studioBase: state.studioBase,
       base,
       colors,
       current,
@@ -285,6 +357,10 @@ export function PaletteProvider({ children }: { children: React.ReactNode }) {
       setHarmony,
       setSliderMode,
       useImage: applyImage,
+      useStudio: applyStudio,
+      setStudioTool,
+      setStudioBase,
+      shadeColor,
       save,
       load,
       remove,
@@ -297,6 +373,9 @@ export function PaletteProvider({ children }: { children: React.ReactNode }) {
       state.sliderMode,
       state.saved,
       state.image,
+      state.studio,
+      state.studioTool,
+      state.studioBase,
       activeHarmony,
       kind,
       base,
@@ -306,6 +385,10 @@ export function PaletteProvider({ children }: { children: React.ReactNode }) {
       setHarmony,
       setSliderMode,
       applyImage,
+      applyStudio,
+      setStudioTool,
+      setStudioBase,
+      shadeColor,
       save,
       load,
       remove,
@@ -321,11 +404,26 @@ export function usePalette(): PaletteContextValue {
   return value;
 }
 
-/** What made a saved palette: its harmony, or the image mood */
+/** Localized label describing how a Studio palette was made */
+export function studioLabel(source: StudioSource): string {
+  if (source.kind === 'shading') {
+    return t('palette.shading', { preset: t(`studio.preset.${source.preset}`) });
+  }
+  if (source.kind === 'values') {
+    return t('palette.values');
+  }
+  return t('palette.scene', { light: t(`studio.light.${source.light}`) });
+}
+
+/** What made a saved palette: its harmony, image mood or studio tool */
 export function paletteLabel(palette: SavedPalette): string {
-  return palette.mood
-    ? t('palette.fromImage', { mood: moodLabel(palette.mood) })
-    : harmonyLabel(palette.harmony);
+  if (palette.mood) {
+    return t('palette.fromImage', { mood: moodLabel(palette.mood) });
+  }
+  if (palette.studio) {
+    return studioLabel(palette.studio);
+  }
+  return harmonyLabel(palette.harmony);
 }
 
 /** Colors of a saved palette */
