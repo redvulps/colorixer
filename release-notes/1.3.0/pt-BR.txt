@@ -1,0 +1,4 @@
+• Novo triângulo HSV: escolha saturação e brilho dentro de um anel de matiz
+• Alterne entre disco de cores e triângulo; o app lembra sua escolha
+• Leitores de tela agora anunciam a cor selecionada
+• Melhorias ao colar cores

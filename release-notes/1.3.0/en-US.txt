@@ -1,0 +1,4 @@
+• New HSV triangle: pick saturation and brightness inside a hue ring
+• Switch between the color disc and the triangle; the app remembers your choice
+• Screen readers now announce the selected color
+• Improvements when pasting colors
