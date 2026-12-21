@@ -34,6 +34,20 @@ describe('palette store', () => {
     expect(result.current.current).toBeNull();
   });
 
+  it('remembers the wheel independently of the sliders and current palette', async () => {
+    const { result, unmount } = await renderStore();
+    expect(result.current.wheelMode).toBe('disc');
+    await act(async () => {
+      result.current.save();
+      result.current.setWheelMode('triangle');
+    });
+    expect(result.current.current).not.toBeNull();
+    await unmount();
+    const next = await renderStore();
+    expect(next.result.current.wheelMode).toBe('triangle');
+    expect(next.result.current.sliderMode).toBe('hsv');
+  });
+
   it('names saved palettes in order and opens the newest', async () => {
     const { result } = await renderStore();
 

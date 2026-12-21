@@ -7,6 +7,7 @@ import React, {
   useMemo,
   useReducer,
   useRef,
+  useState,
 } from 'react';
 
 import { formatShortDate, type Locale, t } from '@/src/i18n';
@@ -50,7 +51,6 @@ export interface ImagePalette {
 interface State {
   hsv: Hsv;
   harmony: ColorHarmonyType;
-  sliderMode: SliderMode;
   /** Saved palette open in the editor, until the color or harmony changes */
   currentId: string | null;
   /** Palette taken from an image, until the color or harmony changes */
@@ -68,7 +68,6 @@ interface State {
 type Action =
   | { type: 'setHsv'; hsv: Hsv }
   | { type: 'setHarmony'; harmony: ColorHarmonyType }
-  | { type: 'setSliderMode'; mode: SliderMode }
   | { type: 'useImage'; image: ImagePalette }
   | { type: 'useStudio'; palette: StudioPalette }
   | { type: 'setStudioTool'; tool: StudioTool }
@@ -82,7 +81,6 @@ type Action =
 const initialState: State = {
   hsv: [0, 1, 1],
   harmony: 'analogous',
-  sliderMode: 'hsv',
   currentId: null,
   image: null,
   studio: null,
@@ -130,8 +128,6 @@ function reducer(state: State, action: Action): State {
       return { ...state, studioBase: action.color };
     case 'shadeColor':
       return { ...state, studioBase: action.color, studioTool: 'shading' };
-    case 'setSliderMode':
-      return { ...state, sliderMode: action.mode };
     case 'save':
       return { ...state, saved: [action.palette, ...state.saved], currentId: action.palette.id };
     case 'load': {
@@ -205,6 +201,8 @@ interface PaletteContextValue {
   studioTool: StudioTool;
   /** Optional color pinned specifically for Shading */
   studioBase: string | null;
+  wheelMode: WheelMode;
+  setWheelMode: (mode: WheelMode) => void;
   sliderMode: SliderMode;
   /** Base color as hex */
   base: string;
@@ -230,6 +228,31 @@ interface PaletteContextValue {
 
 const PaletteContext = createContext<PaletteContextValue | null>(null);
 
+type WheelMode = 'disc' | 'triangle';
+
+function useStoredMode<T extends string>(key: string, initial: T, alternate: T) {
+  const [mode, setMode] = useState(initial);
+  const picked = useRef(false);
+  useEffect(() => {
+    AsyncStorage.getItem(key)
+      .then((value) => {
+        if (!picked.current && value === alternate) setMode(alternate);
+      })
+      .catch((error) => console.warn('Could not read mode', key, error));
+  }, [key, alternate]);
+  const pick = useCallback(
+    (value: T) => {
+      picked.current = true;
+      setMode(value);
+      AsyncStorage.setItem(key, value).catch((error) =>
+        console.warn('Could not store mode', key, error),
+      );
+    },
+    [key],
+  );
+  return [mode, pick] as const;
+}
+
 export function PaletteProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState);
   // A new language gives a new value, so every screen renders its texts again
@@ -249,17 +272,12 @@ export function PaletteProvider({ children }: { children: React.ReactNode }) {
       });
   }, []);
 
-  // A mode picked before storage answers wins over the stored one
-  const modePicked = useRef(false);
-  useEffect(() => {
-    AsyncStorage.getItem(SLIDER_MODE_KEY)
-      .then((mode) => {
-        if (!modePicked.current && (mode === 'hsv' || mode === 'hsl')) {
-          dispatch({ type: 'setSliderMode', mode });
-        }
-      })
-      .catch((error) => console.warn('Could not read the slider mode:', error));
-  }, []);
+  const [sliderMode, setSliderMode] = useStoredMode<SliderMode>(SLIDER_MODE_KEY, 'hsv', 'hsl');
+  const [wheelMode, setWheelMode] = useStoredMode<WheelMode>(
+    'colorixer:wheel-mode:v1',
+    'disc',
+    'triangle',
+  );
 
   useEffect(() => {
     if (!state.hydrated) return;
@@ -290,13 +308,7 @@ export function PaletteProvider({ children }: { children: React.ReactNode }) {
     (harmony: ColorHarmonyType) => dispatch({ type: 'setHarmony', harmony }),
     [],
   );
-  const setSliderMode = useCallback((mode: SliderMode) => {
-    modePicked.current = true;
-    dispatch({ type: 'setSliderMode', mode });
-    AsyncStorage.setItem(SLIDER_MODE_KEY, mode).catch((error) =>
-      console.warn('Could not store the slider mode:', error),
-    );
-  }, []);
+
   // Named like a hook by React's rules only; it is a plain callback
   const applyImage = useCallback(
     (image: ImagePalette) => dispatch({ type: 'useImage', image }),
@@ -342,7 +354,9 @@ export function PaletteProvider({ children }: { children: React.ReactNode }) {
     () => ({
       hsv: state.hsv,
       harmony: state.harmony,
-      sliderMode: state.sliderMode,
+      sliderMode,
+      wheelMode,
+      setWheelMode,
       activeHarmony,
       kind,
       image: state.image,
@@ -370,7 +384,9 @@ export function PaletteProvider({ children }: { children: React.ReactNode }) {
       locale,
       state.hsv,
       state.harmony,
-      state.sliderMode,
+      sliderMode,
+      wheelMode,
+      setWheelMode,
       state.saved,
       state.image,
       state.studio,
