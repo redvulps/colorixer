@@ -56,6 +56,8 @@ const es: Dictionary = {
   'fullscreen.close': '{label}. Cerrar la pantalla completa',
   'fullscreen.hint': 'Toca en cualquier lugar para cerrar',
 
+  'wheel.disc': 'Disco de color',
+  'wheel.triangle': 'Triángulo HSV',
   'wheel.label': 'Rueda de color',
   'menu.close': 'Cerrar menú',
   'sliders.hsv': 'Matiz, saturación, valor',

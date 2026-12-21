@@ -3,7 +3,7 @@ import React, { useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { ColorSliders } from '@/src/components/ColorSliders';
-import { ColorWheel } from '@/src/components/ColorWheel';
+import { ColorPicker } from '@/src/components/ColorWheel/ColorPicker';
 import { CopySheet } from '@/src/components/CopySheet';
 import { ExpandIcon, ExportIcon, FileIcon, ImageIcon } from '@/src/components/icons';
 import {
@@ -41,12 +41,10 @@ const MAX_WHEEL = 480;
  */
 export function ColorScreen() {
   const {
-    hsv,
     activeHarmony,
     kind,
     colors,
     current,
-    setHsv,
     setHarmony,
     useImage: applyImage,
     shadeColor,
@@ -64,7 +62,7 @@ export function ColorScreen() {
   const { top: topInset, hold: holdTopInset } = useHeldTopInset(fullOpen);
   const stripRef = useRef<React.ComponentRef<typeof View>>(null);
 
-  const wheelSize = Math.min(MAX_WHEEL, width - 32);
+  const wheelSize = Math.min(MAX_WHEEL, width - 60);
   const name = current?.name ?? unsavedName();
 
   const onSave = () => {
@@ -92,13 +90,10 @@ export function ColorScreen() {
         <HarmonyStrip value={activeHarmony} onChange={setHarmony} />
       </View>
       <ScrollView contentContainerStyle={styles.content} stickyHeaderIndices={[1]}>
-        <View style={styles.wheel}>
-          <ColorWheel
-            size={wheelSize}
-            hsv={hsv}
-            colors={colors}
-            onChange={(h, s) => setHsv([h, s, hsv[2]])}
-          />
+        <View
+          style={[styles.wheel, { minHeight: wheelSize + 40, paddingTop: width < 380 ? 28 : 4 }]}
+        >
+          <ColorPicker size={wheelSize} phone />
         </View>
 
         {/* Sticky: stays in view while the sliders scroll. A sticky child's own style goes to
@@ -231,7 +226,6 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingTop: 4,
   },
   // The space around the palette is its own, so it keeps it while stuck to the top
   paletteBlock: {

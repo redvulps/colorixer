@@ -56,6 +56,8 @@ const ptBR: Dictionary = {
   'fullscreen.close': '{label}. Fechar a tela cheia',
   'fullscreen.hint': 'Toque em qualquer lugar para fechar',
 
+  'wheel.disc': 'Disco de cores',
+  'wheel.triangle': 'Triângulo HSV',
   'wheel.label': 'Roda de cores',
   'menu.close': 'Fechar menu',
   'sliders.hsv': 'Matiz, saturação, valor',

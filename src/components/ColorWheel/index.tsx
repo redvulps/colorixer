@@ -1,7 +1,9 @@
 import chroma from 'chroma-js';
-import React, { useMemo, useRef } from 'react';
-import { Image, PanResponder, StyleSheet, View } from 'react-native';
+import React from 'react';
+import { Image, StyleSheet, View } from 'react-native';
 import Svg, { Circle, Line } from 'react-native-svg';
+
+import { useWheelDrag } from './useWheelDrag';
 
 import { t } from '@/src/i18n';
 import { type Hsv, hsvToHex } from '@/src/utils/color';
@@ -41,31 +43,10 @@ export function ColorWheel({
   const radius = size / 2;
   const saturationRadius = radius * (1 - INSET);
 
-  // Keep the responder stable while the latest props stay reachable
-  const latest = useRef({ onChange, radius, saturationRadius });
-  latest.current = { onChange, radius, saturationRadius };
-  const origin = useRef({ x: 0, y: 0 });
-
-  const responder = useMemo(() => {
-    const pick = (x: number, y: number) => {
-      const { radius: r, saturationRadius: sr, onChange: change } = latest.current;
-      const dx = x - r;
-      const dy = y - r;
-      const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
-      change(rybToHue(angle), Math.min(Math.hypot(dx, dy) / sr, 1));
-    };
-    return PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderGrant: (e) => {
-        origin.current = { x: e.nativeEvent.locationX, y: e.nativeEvent.locationY };
-        pick(origin.current.x, origin.current.y);
-      },
-      // Moves are measured from the touch-down point, so they stay right over child views
-      onPanResponderMove: (_, g) => pick(origin.current.x + g.dx, origin.current.y + g.dy),
-    });
-  }, []);
+  const handlers = useWheelDrag(size, (dx, dy) => {
+    const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+    onChange(rybToHue(angle), Math.min(Math.hypot(dx, dy) / saturationRadius, 1));
+  });
 
   const position = (hue: number, saturation: number) => {
     const a = (hueToRyb(hue) * Math.PI) / 180;
@@ -101,7 +82,7 @@ export function ColorWheel({
         accessibilityLabel={t('wheel.label')}
         accessibilityValue={{ text: colors[0] }}
         style={{ width: size, height: size, borderRadius: radius, margin: PAD }}
-        {...responder.panHandlers}
+        {...handlers}
       >
         <Image source={WHEEL_IMAGE} style={{ width: size, height: size }} pointerEvents="none" />
         <View

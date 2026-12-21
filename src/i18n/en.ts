@@ -55,6 +55,8 @@ const en = {
   'fullscreen.close': '{label}. Close full screen',
   'fullscreen.hint': 'Tap anywhere to close',
 
+  'wheel.disc': 'Color disc',
+  'wheel.triangle': 'HSV triangle',
   'wheel.label': 'Color wheel',
   'menu.close': 'Close menu',
   'sliders.hsv': 'Hue, saturation, value',

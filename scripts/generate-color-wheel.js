@@ -8,7 +8,7 @@
  * grows with the distance and reaches 1 at INSET short of the edge, so the outer ring
  * shows fully saturated colors. ColorWheel uses the same INSET to map touches and place markers.
  *
- * Usage: node scripts/generate-color-wheel.js [size]
+ * Usage: node scripts/generate-color-wheel.js [size] [triangle]
  */
 const fs = require('fs');
 const path = require('path');
@@ -16,7 +16,14 @@ const zlib = require('zlib');
 
 const SIZE = Number(process.argv[2] ?? 960);
 const INSET = 0.035;
-const OUT = path.join(__dirname, '..', 'assets', 'images', 'color-wheel.png');
+const triangle = process.argv[3] === 'triangle';
+const OUT = path.join(
+  __dirname,
+  '..',
+  'assets',
+  'images',
+  triangle ? 'hsv-triangle.png' : 'color-wheel.png',
+);
 
 function hsvToRgb(h, s, v) {
   const c = v * s;
@@ -87,6 +94,28 @@ function rybToHue(angle) {
   return HUES[i] + (a - i) * (HUES[i + 1] - HUES[i]);
 }
 
+// The overlay mixes white and black over the live hue. Match the geometry in triangle.ts.
+function trianglePixel(dx, dy) {
+  const r = SIZE * 0.376;
+  const hue = (dx + r / 2) / (1.5 * r);
+  const white = (1 - hue) / 2 - dy / (r * Math.sqrt(3));
+  const black = 1 - hue - white;
+  const alpha = white + black;
+  if (Math.min(hue, white, black) < 0 || alpha <= 0) return [0, 0, 0, 0];
+  const grey = (255 * white) / alpha;
+  return [grey, grey, grey, alpha];
+}
+
+function wheelPixel(dx, dy) {
+  const dist = Math.hypot(dx, dy);
+  const hole = SIZE * 0.415;
+  if (triangle && dist < hole - 0.5) return trianglePixel(dx, dy);
+  const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+  const saturation = triangle ? 1 : Math.min(dist / saturationRadius, 1);
+  const edge = triangle ? Math.min(radius - dist, dist - hole) : radius - dist;
+  return [...hsvToRgb(rybToHue(angle) % 360, saturation, 1), Math.min(Math.max(edge + 0.5, 0), 1)];
+}
+
 // Raw RGBA rows
 const radius = SIZE / 2;
 const saturationRadius = radius * (1 - INSET);
@@ -95,10 +124,7 @@ for (let y = 0; y < SIZE; y++) {
   for (let x = 0; x < SIZE; x++) {
     const dx = x + 0.5 - radius;
     const dy = y + 0.5 - radius;
-    const dist = Math.hypot(dx, dy);
-    const angle = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
-    const [r, g, b] = hsvToRgb(rybToHue(angle) % 360, Math.min(dist / saturationRadius, 1), 1);
-    const alpha = Math.min(Math.max(radius - dist + 0.5, 0), 1); // antialiased edge
+    const [r, g, b, alpha] = wheelPixel(dx, dy);
     const i = (y * SIZE + x) * 4;
     raw[i] = Math.round(r);
     raw[i + 1] = Math.round(g);
