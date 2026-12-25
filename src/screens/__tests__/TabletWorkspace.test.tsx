@@ -95,6 +95,21 @@ describe('Tablet workspace controls', () => {
     expect(within(screen.getByTestId('view-palettes')).getByText('1')).toBeOnTheScreen();
   });
 
+  it('shows Image and Save as 44 dp icons that keep their names, so the bar fits in 800 dp', async () => {
+    await renderWithProviders(<TabletWorkspace />);
+    const save = screen.getByTestId('save-button');
+    for (const [button, name] of [
+      [screen.getByTestId('image-button'), 'Image'],
+      [save, 'Save'],
+    ] as const) {
+      expect(button).toHaveAccessibleName(name);
+      expect(within(button).queryByText(name)).toBeNull();
+      expect(button).toHaveStyle({ width: 44 });
+    }
+    await fireEvent.press(save);
+    expect(screen.getByTestId('save-button')).toHaveAccessibleName('Saved');
+  });
+
   it('picks the base color on the wheel and its sliders', async () => {
     await renderWithProviders(<TabletWorkspace />);
     await touchWheel(screen.getByTestId('color-wheel'), 0, 0);

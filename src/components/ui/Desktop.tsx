@@ -27,32 +27,43 @@ export function Overline({ children, style }: { children: string; style?: object
 
 /** Image, Save and Export buttons at the right of the wide top bars */
 export function WorkspaceActions({
+  compact,
   saved,
   exportOpen,
   onImage,
   onSave,
   onExport,
 }: {
+  /** Image and Save as icons alone, for bars without room for their labels */
+  compact?: boolean;
   saved: boolean;
   exportOpen: boolean;
   onImage: () => void;
   onSave: () => void;
   onExport: () => void;
 }) {
+  const labelProps = (label: string) =>
+    compact
+      ? {
+          accessibilityLabel: label,
+          hitSlop: (control.touch - control.md) / 2,
+          style: styles.compactAction,
+        }
+      : { label };
   return (
     <>
       <Button
         testID="image-button"
         variant="ghost"
         icon={ImageIcon}
-        label={t('common.image')}
+        {...labelProps(t('common.image'))}
         onPress={onImage}
       />
       <Button
         testID="save-button"
         variant={saved ? 'saved' : 'ghost'}
         icon={saved ? CheckIcon : SaveIcon}
-        label={saved ? t('common.saved') : t('common.save')}
+        {...labelProps(saved ? t('common.saved') : t('common.save'))}
         disabled={saved}
         onPress={onSave}
       />
@@ -284,6 +295,7 @@ export function PaletteBand({
 }
 
 const styles = StyleSheet.create({
+  compactAction: { width: control.touch },
   baseSection: { gap: 6 },
   baseSwatch: {
     height: 72,
