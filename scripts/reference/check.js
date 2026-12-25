@@ -1,6 +1,7 @@
 /**
  * Draws every scene with the app's own shader in a headless Chromium and compares it with Cycles.
- * Also checks that the shader and sphereScene.ts turn light into the same screen colors.
+ * Also compares the palette, and checks that the shader and sphereScene.ts turn light into the same
+ * screen colors.
  * Run it after a change to the path tracer: yarn reference:check
  * It needs a graphics card, and the headless shell that Playwright installs.
  */
@@ -13,6 +14,8 @@ const { CELL, compiled, PICTURE, PIXELS, ROOT, SCENES } = require('./scenes');
 
 /** ΔE2000 that 95% of the cells of a scene must stay under. Around 1 an eye starts to notice. */
 const LIMIT = 1;
+/** The same for each tone of the palette, a mean of few places */
+const TONE_LIMIT = 1.5;
 /** Levels of 255 that the two versions of the display step may differ by, with the grain */
 const LEVELS = 1.5;
 const LOOKS = [
@@ -36,7 +39,9 @@ function chrome() {
 /** Runs in the page */
 function measure({ scenes, looks, picture, cell, reference }) {
   const { PathTracer } = load('src/components/Studio/pathTracer.ts');
-  const { lookNumbers, shownColor } = load('src/utils/sphereScene.ts');
+  const { clampHighlight, lookNumbers, PLACES, shownColor, tonesOf } = load(
+    'src/utils/sphereScene.ts',
+  );
   const chroma = load('chroma-js');
   const bytes = Uint8Array.from(atob(reference), (c) => c.charCodeAt(0));
   const expected = new Float32Array(bytes.buffer);
@@ -49,7 +54,21 @@ function measure({ scenes, looks, picture, cell, reference }) {
   const ball = { cx: width / 2, cy: height / 2, r: radius };
 
   return Object.entries(scenes).map(([name, scene], index) => {
+    const numbers = lookNumbers(scene, looks[0]);
     const tracer = new PathTracer(gl, 1, 1);
+
+    // The palette comes first, and nothing that the scene before left on the GPU may help it
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    const tones = tonesOf(tracer.light(scene), numbers);
+    const theirs = [...PLACES, clampHighlight(scene.highlight)].map(({ x, y }) => {
+      const column = Math.floor((width / 2 + x * radius) / cell);
+      const row = Math.floor((height / 2 + y * radius) / cell);
+      const from = ((index * down + row) * across + column) * 3;
+      return [...expected.subarray(from, from + 3)];
+    });
+    const wanted = tonesOf(theirs, numbers);
+
     while (!tracer.done) tracer.draw(scene, ball, looks[0]);
     const light = new Float32Array(width * height * 4);
     gl.bindFramebuffer(gl.FRAMEBUFFER, tracer.targets[0].buffer);
@@ -61,7 +80,6 @@ function measure({ scenes, looks, picture, cell, reference }) {
       const at = row * across + Math.floor((i % width) / cell);
       for (let k = 0; k < 3; k++) means[at * 3 + k] += light[i * 4 + k] / cell ** 2;
     }
-    const numbers = lookNumbers(scene, looks[0]);
     const errors = [];
     for (let at = 0; at < across * down; at++) {
       const from = (index * across * down + at) * 3;
@@ -94,6 +112,7 @@ function measure({ scenes, looks, picture, cell, reference }) {
       mean: sorted.reduce((sum, e) => sum + e, 0) / sorted.length,
       p95: sorted[Math.floor(sorted.length * 0.95)],
       max: sorted.at(-1),
+      tone: Math.max(...tones.map((tone, i) => chroma.deltaE(tone.hex, wanted[i].hex))),
       levels,
       error: gl.getError(),
     };
@@ -169,12 +188,12 @@ if (!Array.isArray(answer)) {
   process.exit(1);
 }
 let failed = false;
-for (const { name, mean, p95, max, levels, error } of answer) {
-  const bad = !(p95 < LIMIT) || !(levels <= LEVELS) || error !== 0;
+for (const { name, mean, p95, max, tone, levels, error } of answer) {
+  const bad = !(p95 < LIMIT) || !(tone < TONE_LIMIT) || !(levels <= LEVELS) || error !== 0;
   failed ||= bad;
   console.log(
     `${bad ? 'FAIL' : 'ok  '} ${name.padEnd(13)} ΔE mean ${mean.toFixed(2)}  p95 ${p95.toFixed(2)}`,
-    ` max ${max.toFixed(2)}  display ${levels.toFixed(0)}/255${error ? `  GL error ${error}` : ''}`,
+    ` max ${max.toFixed(2)}  tones ${tone.toFixed(2)}  display ${levels.toFixed(0)}/255${error ? `  GL error ${error}` : ''}`,
   );
 }
 process.exit(failed ? 1 : 0);

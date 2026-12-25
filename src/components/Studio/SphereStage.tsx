@@ -7,7 +7,7 @@ import { ShadingSphere } from './ShadingSphere';
 
 import { useReduceMotion } from '@/src/hooks/useReduceMotion';
 import { shadows } from '@/src/theme/tokens';
-import type { Look } from '@/src/utils/sphereScene';
+import type { Look, Vec3 } from '@/src/utils/sphereScene';
 import { oklabGray, type ShadingTone } from '@/src/utils/studio';
 
 /** Traced pixels per dp. The picture is soft, so more would only cost battery. */
@@ -18,12 +18,22 @@ const HANDLE = 28;
 /** Quiet time, in ms, after which a new window size gets a new drawing surface */
 const SETTLE = 200;
 
+/** Linear light at places all over the sphere, and the scene that gave it */
+export interface LitScene {
+  places: Vec3[];
+  scene: TracedScene;
+}
+
 interface SphereStageProps {
   width: number;
   height: number;
   scene: TracedScene;
+  /** The scene that the palette should follow */
+  toned: TracedScene;
+  /** Gets the light of that scene, or null where the GPU cannot trace it */
+  onLight: (light: LitScene | null) => void;
   /** Stand in for the picture where the GPU cannot trace it */
-  tones: ShadingTone[];
+  tones?: ShadingTone[];
   ball: Ball;
   look: Look;
   /** Marks where the light hits the sphere */
@@ -31,7 +41,17 @@ interface SphereStageProps {
 }
 
 /** The sphere, its floor and its light, path traced on the GPU behind the Studio controls */
-export function SphereStage({ width, height, scene, tones, ball, look, handle }: SphereStageProps) {
+export function SphereStage({
+  width,
+  height,
+  scene,
+  toned,
+  onLight,
+  tones,
+  ball,
+  look,
+  handle,
+}: SphereStageProps) {
   const reduceMotion = useReduceMotion();
   const [failed, setFailed] = useState(false);
   const [contexts, setContexts] = useState(0);
@@ -44,6 +64,8 @@ export function SphereStage({ width, height, scene, tones, ball, look, handle }:
     const { x, y } = target.current.scene.highlight;
     return { x: at.cx + x * at.r - HANDLE / 2, y: at.cy + y * at.r - HANDLE / 2 };
   };
+  const tonedKey = JSON.stringify(toned);
+  const litKey = useRef('');
   const mark = useRef(new Animated.ValueXY(place(ball))).current;
 
   const tick = useRef(() => {});
@@ -70,6 +92,10 @@ export function SphereStage({ width, height, scene, tones, ball, look, handle }:
     mark.setValue(place(shown.current));
     if (!engine) return;
     engine.draw(next, shown.current, shownLook);
+    if (litKey.current !== tonedKey) {
+      litKey.current = tonedKey;
+      onLight({ places: engine.light(toned), scene: toned });
+    }
     if (!engine.done || shown.current !== goal) schedule();
   };
 
@@ -80,6 +106,8 @@ export function SphereStage({ width, height, scene, tones, ball, look, handle }:
     schedule();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the key stands for the scene
   }, [sceneKey, contexts]);
+
+  useEffect(schedule, [tonedKey, contexts]);
 
   useEffect(() => {
     target.current = { ...target.current, ball, look, reduceMotion };
@@ -115,6 +143,7 @@ export function SphereStage({ width, height, scene, tones, ball, look, handle }:
     } catch (error) {
       if (__DEV__) console.warn('Path tracer unavailable', error);
       setFailed(true);
+      onLight(null);
     }
   };
 
@@ -126,13 +155,18 @@ export function SphereStage({ width, height, scene, tones, ball, look, handle }:
       pointerEvents="none"
     >
       {failed ? (
-        <View style={[styles.still, { left: ball.cx - ball.r, top: ball.cy - ball.r }]}>
-          <ShadingSphere
-            tones={tones.map((tone) => gray(tone.hex))}
-            size={2 * ball.r}
-            lightSize={scene.lightSize}
-            highlight={scene.highlight}
-          />
+        <View
+          testID="studio-still"
+          style={[styles.still, { left: ball.cx - ball.r, top: ball.cy - ball.r }]}
+        >
+          {tones && (
+            <ShadingSphere
+              tones={tones.map((tone) => gray(tone.hex))}
+              size={2 * ball.r}
+              lightSize={scene.lightSize}
+              highlight={scene.highlight}
+            />
+          )}
         </View>
       ) : (
         <GLView

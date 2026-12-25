@@ -1,4 +1,4 @@
-import { act, fireEvent, render, type screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
 
 /** A rendered element, as the queries return it */
@@ -19,6 +19,16 @@ export async function renderWithProviders(ui: React.ReactElement) {
   );
   await act(async () => {});
   return result;
+}
+
+/** Gives the Studio a size, as the device does, so its stage opens and the palette arrives */
+export async function measureStudio() {
+  // The stage says that Jest has no GPU, which is no news here
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  await fireEvent(screen.getByTestId('studio-screen'), 'layout', {
+    nativeEvent: { layout: { width: 411, height: 830 } },
+  });
+  warn.mockRestore();
 }
 
 /** Press event with a position, for buttons that open a menu next to the pointer */

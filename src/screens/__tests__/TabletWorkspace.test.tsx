@@ -6,6 +6,7 @@ import React from 'react';
 import { exportPalette } from '../../hooks/usePaletteActions';
 import { type SavedPalette, STORAGE_KEY } from '../../state/palettes';
 import {
+  measureStudio,
   pressAt,
   renderWithProviders,
   setChannel,
@@ -163,6 +164,7 @@ describe('Tablet workspace controls', () => {
     await fireEvent(screen.getByTestId('swatch-#ff2600'), 'longPress');
     await fireEvent.press(screen.getByTestId('shade-this-color'));
     expect(screen.getByTestId('studio-screen')).toBeOnTheScreen();
+    await measureStudio();
     await fireEvent.press(screen.getByTestId('studio-dock-base'));
     expect(screen.getByTestId('studio-hex-input').props.value).toBe('#ff2600');
 

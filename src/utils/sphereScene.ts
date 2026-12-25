@@ -396,7 +396,12 @@ const PAINT_RAYS = 48;
 /** Mirrored rays. Metal shows nothing else, so it takes as many as the paint. */
 const COAT_RAYS = 12;
 /** Points on the sphere, across and down */
-const GRID = 24;
+export const GRID = 24;
+/** The ones the palette comes from. The thin rim only mirrors what is behind the sphere. */
+export const PLACES = Array.from({ length: GRID * GRID }, (_, i) => {
+  const [column, row] = [i % GRID, Math.floor(i / GRID)];
+  return { i, column, row, x: ((column + 0.5) / GRID) * 2 - 1, y: ((row + 0.5) / GRID) * 2 - 1 };
+}).filter(({ x, y }) => x * x + y * y < 0.92);
 /** Steps of the table of the light on the sphere, from top to bottom and around */
 const TALL = 14;
 const WIDE = 28;
@@ -718,13 +723,7 @@ export function sphereLight(highlight: Highlight, size: number, material: Materi
     return facet;
   };
 
-  const facets: SphereLight['facets'] = [];
-  for (let i = 0; i < GRID * GRID; i++) {
-    const x = (((i % GRID) + 0.5) / GRID) * 2 - 1;
-    const y = ((Math.floor(i / GRID) + 0.5) / GRID) * 2 - 1;
-    // The thin rim only mirrors what is behind the sphere, so it says little about the paint
-    if (x * x + y * y < 0.92) facets.push({ ...facetAt({ x, y }, i), place: { x, y } });
-  }
+  const facets = PLACES.map(({ i, x, y }) => ({ ...facetAt({ x, y }, i), place: { x, y } }));
   return { facets, brightest: facetAt(clampHighlight(highlight), 0) };
 }
 

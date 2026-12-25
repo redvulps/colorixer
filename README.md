@@ -155,7 +155,7 @@ The sphere in the Studio is path traced on the GPU (`src/components/Studio/pathT
 - **Gloss** is 1 minus the roughness in Blender: 0% for Matte, 55% for Satin, 88% for Glossy, 70% for Metal, 50% for Skin, 60% for Wax and 85% for Marble.
 - **Exposure**: paint that faces the lamp gets 1.6 times the light at which it shows its own color, so the base color sits in the middle of the ramp.
 - **Screen**: luminance is shown as it is up to 0.6 and nears white slowly above that. Colors too vivid for the screen keep their OKLab lightness and hue and lose chroma. Colors close to that limit give up as much as 5% of their chroma, so no edge shows on the sphere where the limit starts.
-- **The 9 tones** come from the same light, followed to about 400 points of the sphere with fixed rays, so the same settings always give the same palette. Rays go only to the part of the lamp above the floor. A tablet cannot follow light inside again for each color, so `src/utils/insideTable.ts` holds where it comes out, from 200 000 walks to the end for each case (`yarn reference:inside`).
+- **The 9 tones** come from the same shader. It follows 512 paths to each of about 400 points of the sphere and reads them back, always with the same random numbers, so the same settings always give the same palette. Only the choice of the tones among those points runs in TypeScript. A device without WebGL 2 gets them from `sphereLight`, which follows fixed rays on the processor. That cannot follow light inside again for each color, so `src/utils/insideTable.ts` holds where it comes out, from 200 000 walks to the end for each case (`yarn reference:inside`).
 - **Hue shift and Contrast** change the finished picture and the tones alike. At 0% and 50% they do nothing, and what you see is the simulation.
 
 Both are checked against [Blender Cycles](https://www.cycles-renderer.org), on 23 scenes, 13 of them for the materials, rendered with its own Principled material and no fitted factor (`scripts/reference`). The numbers are ΔE2000 on screen colors, where 1 is about the smallest difference an eye notices:
@@ -163,7 +163,8 @@ Both are checked against [Blender Cycles](https://www.cycles-renderer.org), on 2
 |                             | Command                | Must stay under                           |
 | --------------------------- | ---------------------- | ----------------------------------------- |
 | Shader                      | `yarn reference:check` | 1 for 95% of the picture, in every scene  |
-| The 9 tones                 | `yarn test:ci`         | 1.7 for each tone, in every scene but one |
+| The 9 tones                 | `yarn reference:check` | 1.5 for each tone, in every scene         |
+| The 9 tones without WebGL 2 | `yarn test:ci`         | 1.7 for each tone, in every scene but one |
 | Light behind them, by point | `yarn test:ci`         | 0.5 on average, 1 for 95% of the points   |
 
 The one is the deepest wax, with the smallest lamp behind it: its light tones differ by up to 2.5. For Skin, Wax and Marble the last row is 0.8 and 1.6.

@@ -1,8 +1,7 @@
-import type { ExpoWebGLRenderingContext } from 'expo-gl';
-
 import { PathTracer, type TracedScene } from '../pathTracer';
 
-import { DEFAULT_HIGHLIGHT, MATERIALS, NEUTRAL_LOOK } from '@/src/utils/sphereScene';
+import { fakeGl } from '@/src/testing/fakeGl';
+import { DEFAULT_HIGHLIGHT, GRID, MATERIALS, NEUTRAL_LOOK, PLACES } from '@/src/utils/sphereScene';
 
 const SCENE: TracedScene = {
   base: '#e05a47',
@@ -16,36 +15,6 @@ const SCENE: TracedScene = {
 };
 const BALL = { cx: 50, cy: 60, r: 30 };
 const LOOK = { ...NEUTRAL_LOOK, bw: false };
-
-/** GL context that accepts everything, with or without targets it can average frames in */
-function fakeGl({ targets = ['float', 'half'], compiles = true } = {}) {
-  let kind = 'packed';
-  const known: Record<string, unknown> = {
-    drawingBufferWidth: 200,
-    drawingBufferHeight: 300,
-    FLOAT: 'float',
-    HALF_FLOAT: 'half',
-    FRAMEBUFFER_COMPLETE: 'complete',
-    getShaderParameter: () => compiles,
-    getShaderInfoLog: () => 'bad shader',
-    getProgramParameter: () => true,
-    texImage2D: jest.fn((...args: unknown[]) => {
-      kind = ['float', 'half'].find((type) => args.includes(type)) ?? 'packed';
-    }),
-    checkFramebufferStatus: () =>
-      [...targets, 'packed'].includes(kind) ? 'complete' : 'unsupported',
-    drawArrays: jest.fn(),
-    uniform1i: jest.fn(),
-    getUniformLocation: (_: unknown, name: string) => name,
-  };
-  const gl = new Proxy(known, {
-    get: (target, name: string) => {
-      if (!(name in target)) target[name] = /^[A-Z_\d]+$/.test(name) ? name : jest.fn(() => ({}));
-      return target[name];
-    },
-  });
-  return { gl: gl as unknown as ExpoWebGLRenderingContext, known };
-}
 
 /** Draws until the tracer rests, and returns the frames it took */
 function finish(tracer: PathTracer) {
@@ -182,6 +151,40 @@ it('traces everything in one frame where the GPU has no float targets', () => {
 it('still averages frames where the GPU only has half floats', () => {
   const { gl } = fakeGl({ targets: ['half'] });
   expect(finish(new PathTracer(gl, 2, 1.5))).toBeGreaterThan(10);
+});
+
+describe('the light for the palette', () => {
+  /** Fills what is read back with the column and row of each pixel, from the bottom left */
+  const read = (_x: number, _y: number, width: number, height: number, ...rest: unknown[]) => {
+    const pixels = rest[2] as Float32Array | Uint8Array;
+    for (let i = 0; i < width * height; i++) {
+      pixels.set([i % width, Math.floor(i / width), 0, 1], i * 4);
+    }
+  };
+
+  it('comes from the places in order, with the highlight last', () => {
+    const { gl, known } = fakeGl();
+    known.readPixels = read;
+    const light = new PathTracer(gl, 2, 1.5).light(SCENE);
+    expect(light).toHaveLength(PLACES.length + 1);
+    PLACES.forEach(({ column, row }, i) => expect(light[i]).toEqual([column, GRID - 1 - row, 0]));
+    expect(light.at(-1)).toEqual([GRID, 0, 0]);
+  });
+
+  it('is decoded where the GPU keeps it in 8 bits', () => {
+    const { gl, known } = fakeGl({ targets: [] });
+    known.readPixels = read;
+    const light = new PathTracer(gl, 2, 1.5).light(SCENE);
+    expect(light.at(-1)![0]).toBeCloseTo(4 * (GRID / 255) ** 2);
+  });
+
+  it('leaves the picture as it was', () => {
+    const { gl } = fakeGl();
+    const tracer = new PathTracer(gl, 2, 1.5);
+    finish(tracer);
+    tracer.light(SCENE);
+    expect(tracer.done).toBe(true);
+  });
 });
 
 it('reports a shader the GPU rejects', () => {

@@ -2,6 +2,8 @@ import type { ExpoWebGLRenderingContext } from 'expo-gl';
 
 import {
   amongFacets,
+  clampHighlight,
+  GRID,
   type Highlight,
   insideOf,
   lampCenter,
@@ -10,9 +12,11 @@ import {
   lookNumbers,
   type Material,
   MIRROR_STEPS,
+  PLACES,
   SCENE,
   sceneLights,
   surfaceOf,
+  type Vec3,
 } from '@/src/utils/sphereScene';
 
 /** What the light meets on its way. All colors are the ones the user picked. */
@@ -92,6 +96,7 @@ uniform int uFrame;
 uniform int uFirst;
 uniform int uSamples;
 uniform bool uPacked;
+uniform float uSpread;
 uniform vec3 uLamp;
 uniform float uLampRadius;
 uniform vec3 uLight;
@@ -301,7 +306,7 @@ vec2 onLamp(float i, vec2 u) { return vec2(fract(i * 0.3819660 + u.x), (i + u.y)
 
 vec4 trace(vec2 pixel, uvec4 seed, uint path, mat2x3 frame) {
   vec4 start = even(0, seed.xy, path);
-  pixel += start.xy - 0.5;
+  pixel += (start.xy - 0.5) * uSpread;
   float focal = uBall.z * ${f(Math.sqrt(SCENE.distance ** 2 - 1))};
   vec2 s = (pixel - uBall.xy) / focal;
   vec3 d = normalize(AHEAD + vec3(s.x, 0.0, 0.0) - UP * s.y);
@@ -527,6 +532,8 @@ const STILL = 32;
 const TIMED_FRAMES = 8;
 /** A read back faster than this, in ms, found the GPU idle */
 const NO_WAIT = 2;
+/** Paths for each place that the palette comes from. Its tones are means of many places. */
+const TONE_PATHS = 512;
 
 function link(gl: ExpoWebGLRenderingContext, fragment: string): WebGLProgram {
   const program = gl.createProgram();
@@ -561,6 +568,8 @@ export class PathTracer {
   private format: 'float' | 'half' | 'packed' = 'float';
   /** Light that comes back out of the material, and the material and color it was counted for */
   private shares?: { texture: WebGLTexture; buffer: WebGLFramebuffer; of: string };
+  /** Light at the places that the palette comes from */
+  private toned?: { texture: WebGLTexture; buffer: WebGLFramebuffer };
   private frame = 0;
   private samples = 0;
   private enough = ENOUGH;
@@ -612,6 +621,8 @@ export class PathTracer {
     }[this.format];
     const texture = gl.createTexture();
     const buffer = gl.createFramebuffer();
+    // Away from the units that the shaders read
+    gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texImage2D(gl.TEXTURE_2D, 0, inner, ...size, 0, gl.RGBA, type, null);
     for (const side of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) {
@@ -626,12 +637,14 @@ export class PathTracer {
   }
 
   private release() {
-    for (const { texture, buffer } of [...this.targets, ...(this.shares ? [this.shares] : [])]) {
-      this.gl.deleteTexture(texture);
-      this.gl.deleteFramebuffer(buffer);
+    for (const target of [...this.targets, this.shares, this.toned]) {
+      if (!target) continue;
+      this.gl.deleteTexture(target.texture);
+      this.gl.deleteFramebuffer(target.buffer);
     }
     this.targets = [];
     this.shares = undefined;
+    this.toned = undefined;
   }
 
   private at(program: WebGLProgram, name: string) {
@@ -685,29 +698,72 @@ export class PathTracer {
   private traceBatch(scene: TracedScene, ball: Ball) {
     const { gl, trace } = this;
     const [previous, next] = this.targets;
-    const { base, lamp, sky, floor } = sceneLights(scene);
-    const inside = insideOf(scene.material, base);
-    this.enough = inside ? ENOUGH_INSIDE : ENOUGH;
+    this.setScene(scene);
+    this.enough = scene.material.inside ? ENOUGH_INSIDE : ENOUGH;
     const budget = this.samples < STILL ? FRAME_BUDGET : STILL_BUDGET;
     const fit = Math.min(MAX_BATCH, Math.max(1, Math.round(budget / this.cost)));
     const count = this.averages ? fit : SINGLE_PASS;
-    gl.useProgram(trace);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, previous.texture);
-    gl.uniform1i(this.at(trace, 'uPrevious'), 0);
     gl.uniform2f(this.at(trace, 'uSize'), ...this.size);
-    gl.uniform3f(
-      this.at(trace, 'uBall'),
-      ball.cx * this.scale,
-      ball.cy * this.scale,
-      ball.r * this.scale,
-    );
+    gl.uniform1f(this.at(trace, 'uSpread'), 1);
+    const { cx, cy, r } = ball;
+    gl.uniform3f(this.at(trace, 'uBall'), cx * this.scale, cy * this.scale, r * this.scale);
     gl.uniform1i(this.at(trace, 'uFrame'), this.frame);
     gl.uniform1i(this.at(trace, 'uFirst'), this.samples);
     gl.uniform1i(this.at(trace, 'uSamples'), count);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, next.buffer);
+    gl.viewport(0, 0, ...this.size);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    this.targets = [next, previous];
+    this.frame++;
+    this.samples += count;
+    this.batch = count;
+  }
+
+  /** Linear light at PLACES, and last where the highlight is, for the palette */
+  light(scene: TracedScene): Vec3[] {
+    const { gl, trace } = this;
+    this.toned ??= this.target([GRID + 1, GRID]);
+    this.setScene(scene);
+    gl.uniform2f(this.at(trace, 'uSize'), GRID, GRID);
+    // Closer than a pixel of the grid, so places near the edge do not see past the sphere
+    gl.uniform1f(this.at(trace, 'uSpread'), 0.5);
+    gl.uniform1i(this.at(trace, 'uFrame'), 0);
+    gl.uniform1i(this.at(trace, 'uFirst'), 0);
+    gl.uniform1i(this.at(trace, 'uSamples'), TONE_PATHS);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.toned.buffer);
+    const r = GRID / 2;
+    gl.uniform3f(this.at(trace, 'uBall'), r, r, r);
+    gl.viewport(0, 0, GRID, GRID);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    // The pixel after the first row, with the sphere moved so that it sees the highlight
+    const { x, y } = clampHighlight(scene.highlight);
+    gl.uniform3f(this.at(trace, 'uBall'), GRID + 0.5 - x * r, GRID - 0.5 - y * r, r);
+    gl.viewport(GRID, 0, 1, 1);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    const size = (GRID + 1) * GRID * 4;
+    const pixels = this.averages ? new Float32Array(size) : new Uint8Array(size);
+    const type = this.averages ? gl.FLOAT : gl.UNSIGNED_BYTE;
+    gl.readPixels(0, 0, GRID + 1, GRID, gl.RGBA, type, pixels);
+    const at = (column: number, row: number) => {
+      const from = ((GRID - 1 - row) * (GRID + 1) + column) * 4;
+      const color: Vec3 = [pixels[from], pixels[from + 1], pixels[from + 2]];
+      return this.averages ? color : (color.map((v) => 4 * (v / 255) ** 2) as Vec3);
+    };
+    return [...PLACES.map(({ column, row }) => at(column, row)), at(GRID, GRID - 1)];
+  }
+
+  /** Gives the lamp, the colors and the material to the shader */
+  private setScene(scene: TracedScene) {
+    const { gl, trace } = this;
+    gl.useProgram(trace);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.targets[0].texture);
+    gl.uniform1i(this.at(trace, 'uPrevious'), 0);
     gl.uniform1i(this.at(trace, 'uPacked'), this.averages ? 0 : 1);
     gl.uniform3f(this.at(trace, 'uLamp'), ...lampCenter(scene.highlight));
     gl.uniform1f(this.at(trace, 'uLampRadius'), lampRadius(scene.lightSize));
+    const { base, lamp, sky, floor } = sceneLights(scene);
     gl.uniform3f(this.at(trace, 'uLight'), ...lamp);
     gl.uniform3f(this.at(trace, 'uSky'), ...sky);
     gl.uniform3f(this.at(trace, 'uFloor'), ...floor);
@@ -718,6 +774,7 @@ export class PathTracer {
     gl.uniform1fv(this.at(trace, 'uMirrored'), mirrored);
     const [r, g, b] = base.map((v) => amongFacets(v, mean));
     gl.uniform3f(this.at(trace, 'uAmong'), r, g, b);
+    const inside = insideOf(scene.material, base);
     gl.uniform1i(this.at(trace, 'uInside'), inside ? 1 : 0);
     if (inside) {
       gl.uniform3f(this.at(trace, 'uSteps'), ...inside.steps);
@@ -726,24 +783,19 @@ export class PathTracer {
       gl.uniform3f(this.at(trace, 'uFade'), ...inside.fade);
       this.countShares(`${JSON.stringify(scene.material)} ${scene.base}`);
     }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, next.buffer);
-    gl.viewport(0, 0, ...this.size);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    this.targets = [next, previous];
-    this.frame++;
-    this.samples += count;
-    this.batch = count;
   }
 
   /** Counts how much light comes back out of a material, unless it is the same as last time */
   private countShares(of: string) {
     const { gl, trace } = this;
+    const { shares = { ...this.target([SHARES, 1]), of: '' } } = this;
+    this.shares = shares;
     gl.activeTexture(gl.TEXTURE1);
-    if (this.shares?.of !== of) {
-      this.shares = { ...(this.shares ?? this.target([SHARES, 1])), of };
+    if (shares.of !== of) {
+      shares.of = of;
       // A texture cannot be read while it is drawn
       gl.bindTexture(gl.TEXTURE_2D, null);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.shares.buffer);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, shares.buffer);
       gl.viewport(0, 0, SHARES, 1);
       gl.uniform1i(this.at(trace, 'uShares'), 1);
       gl.uniform1i(this.at(trace, 'uCounting'), 1);
@@ -751,9 +803,8 @@ export class PathTracer {
       gl.uniform1i(this.at(trace, 'uFrame'), 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.uniform1i(this.at(trace, 'uCounting'), 0);
-      gl.uniform1i(this.at(trace, 'uFrame'), this.frame);
     }
-    gl.bindTexture(gl.TEXTURE_2D, this.shares.texture);
+    gl.bindTexture(gl.TEXTURE_2D, shares.texture);
   }
 
   /**

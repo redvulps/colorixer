@@ -11,7 +11,7 @@ import {
 
 import { ShadingLight } from './ShadingLight';
 import { ShadingMaterial } from './ShadingMaterial';
-import { SphereStage } from './SphereStage';
+import { type LitScene, SphereStage } from './SphereStage';
 import { HexPasteInput, pickPaletteSwatches, StudioColorPicker } from './StudioColorPicker';
 import { dockAnchor, type DockTool, isTight, StudioDock } from './StudioDock';
 import { StudioPopover } from './StudioPopover';
@@ -28,11 +28,13 @@ import {
   clampHighlight,
   DEFAULT_HIGHLIGHT,
   type Highlight,
+  lookNumbers,
   type Material,
   MATERIALS,
   NEUTRAL_LOOK,
   sphereLight,
   sphereTones,
+  tonesOf,
 } from '@/src/utils/sphereScene';
 import {
   generateMuddyRamp,
@@ -108,21 +110,21 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
     [activeBase, light, sky, floor, ambient],
   );
 
-  // Following the light takes many frames of a tablet, so the palette waits until the light stops
+  // Each palette takes the GPU from the picture for a moment, so it waits until the light stops
   const settled = useSettled(
     useMemo(() => ({ highlight, lightSize, material }), [highlight, lightSize, material]),
   );
-  const settledColors = useSettled(sceneColors);
-  const lit = useMemo(
-    () => sphereLight(settled.highlight, settled.lightSize, settled.material),
-    [settled],
+  // Undefined until the GPU answers, and null where it cannot: the processor stands in there
+  const [lit, setLit] = useState<LitScene | null>();
+  const computed = useMemo(
+    () => lit === null && sphereLight(settled.highlight, settled.lightSize, settled.material),
+    [lit, settled],
   );
-  // Where light goes in, a new color takes a few frames too
-  const toneColors = settled.material.inside ? settledColors : sceneColors;
-  const tones = useMemo(
-    () => sphereTones(lit, toneColors, { hueShift, contrast }),
-    [lit, toneColors, hueShift, contrast],
-  );
+  const tones = useMemo(() => {
+    if (computed) return sphereTones(computed, sceneColors, { hueShift, contrast });
+    return lit ? tonesOf(lit.places, lookNumbers(lit.scene, { hueShift, contrast })) : undefined;
+  }, [computed, lit, sceneColors, hueShift, contrast]);
+  const hexes = useMemo(() => (tones ?? []).map((tone) => tone.hex), [tones]);
   const muddy = useMemo(() => generateMuddyRamp(activeBase, contrast), [activeBase, contrast]);
   const swatches = useMemo(() => pickPaletteSwatches(colors), [colors]);
 
@@ -187,7 +189,7 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
   };
 
   const onUseRamp = () => {
-    applyStudio({ colors: tones.map((tone) => tone.hex), base: activeBase, source });
+    applyStudio({ colors: hexes, base: activeBase, source });
     haptic();
     toast(t('toast.studioApplied', { kind: studioLabel(source) }));
     onApplied?.();
@@ -197,6 +199,7 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
     <Pressable
       testID="studio-use-ramp"
       accessibilityRole="button"
+      disabled={!tones}
       onPress={onUseRamp}
       style={({ pressed }) => [
         styles.apply,
@@ -226,6 +229,8 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
           width={width}
           height={height}
           scene={{ ...sceneColors, highlight, lightSize, material }}
+          toned={{ ...sceneColors, ...settled }}
+          onLight={setLit}
           tones={tones}
           ball={ball}
           look={{ hueShift, contrast, bw }}
@@ -265,13 +270,15 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
         </View>
       )}
 
-      <StudioRamp
-        tones={tones}
-        bw={bw}
-        box={layout.ramp}
-        selected={selected}
-        onSelect={setSelected}
-      />
+      {tones && (
+        <StudioRamp
+          tones={tones}
+          bw={bw}
+          box={layout.ramp}
+          selected={selected}
+          onSelect={setSelected}
+        />
+      )}
       <View style={[styles.actions, { top: layout.actions.top, right: layout.actions.right }]}>
         <Pressable
           testID="shading-mode-bw"
@@ -289,6 +296,7 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
           testID="studio-export-button"
           accessibilityRole="button"
           accessibilityLabel={t('common.export')}
+          disabled={!tones}
           onPress={() => setExportOpen(true)}
           style={({ pressed }) => [styles.action, pressed && styles.pressed]}
         >
@@ -411,7 +419,7 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
           />
         </StudioPopover>
       )}
-      {popover && open === 'tones' && (
+      {popover && open === 'tones' && tones && (
         <StudioPopover {...popover} testID="studio-popover-tones" title={t('studio.tones')}>
           <StudioSlider
             testID="slider-hue-shift"
@@ -427,7 +435,7 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
             stops={[tokens.lineSubtle, tokens.textPrimary]}
             onChange={setContrast}
           />
-          <CompareStrip label={t('studio.compareVivid')} colors={tones.map((tone) => tone.hex)} />
+          <CompareStrip label={t('studio.compareVivid')} colors={hexes} />
           <CompareStrip label={t('studio.compareMuddy')} colors={muddy} />
         </StudioPopover>
       )}
@@ -437,8 +445,8 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
         visible={exportOpen}
         onClose={() => setExportOpen(false)}
         title={studioLabel(source)}
-        subtitle={t('common.colors', { count: tones.length })}
-        palette={tones.map((tone) => tone.hex)}
+        subtitle={t('common.colors', { count: hexes.length })}
+        palette={hexes}
       >
         {EXPORT_FORMATS.map(({ format, app, ext }) => (
           <SheetAction
@@ -450,7 +458,7 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
               setExportOpen(false);
               void exportPalette(
                 format,
-                tones.map((tone) => tone.hex),
+                hexes,
                 `${unsavedName()} - ${t(`studio.preset.${selectedPreset}`)}`,
               );
             }}
