@@ -10,9 +10,10 @@ import {
 } from 'react-native';
 
 import { ShadingLight } from './ShadingLight';
+import { ShadingMaterial } from './ShadingMaterial';
 import { SphereStage } from './SphereStage';
 import { HexPasteInput, pickPaletteSwatches, StudioColorPicker } from './StudioColorPicker';
-import { dockAnchor, type DockTool, StudioDock } from './StudioDock';
+import { dockAnchor, type DockTool, isTight, StudioDock } from './StudioDock';
 import { StudioPopover } from './StudioPopover';
 import { rampHeight, StudioRamp } from './StudioRamp';
 
@@ -27,6 +28,8 @@ import {
   clampHighlight,
   DEFAULT_HIGHLIGHT,
   type Highlight,
+  type Material,
+  MATERIALS,
   NEUTRAL_LOOK,
   sphereLight,
   sphereTones,
@@ -56,7 +59,7 @@ interface ShadingPanelProps {
 
 /**
  * The shading studio: a path-traced sphere fills the screen, with the 9-tone ramp it gives above
- * and the base color, light, floor and tone settings in popovers.
+ * and the base color, material, light, floor and tone settings in popovers.
  */
 export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
   const { colors, base, studioBase, setStudioBase, useStudio: applyStudio } = usePalette();
@@ -69,6 +72,7 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
   const [ambient, setAmbient] = useState(0.3);
   const [lightSize, setLightSize] = useState(0.65);
   const [highlight, setHighlight] = useState<Highlight>(DEFAULT_HIGHLIGHT);
+  const [material, setMaterial] = useState<Material>(MATERIALS.satin);
   const [floor, setFloor] = useState(NEUTRAL_FLOOR);
   const [hueShift, setHueShift] = useState<number>(NEUTRAL_LOOK.hueShift);
   const [contrast, setContrast] = useState<number>(NEUTRAL_LOOK.contrast);
@@ -90,14 +94,14 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
   const source = { kind: 'shading', preset: selectedPreset } as const;
 
   // Following the light takes many frames of a tablet, so the palette waits until the light stops
-  const [settled, setSettled] = useState({ highlight, lightSize });
+  const [settled, setSettled] = useState({ highlight, lightSize, material });
   useEffect(() => {
-    const timer = setTimeout(() => setSettled({ highlight, lightSize }), SETTLE);
+    const timer = setTimeout(() => setSettled({ highlight, lightSize, material }), SETTLE);
     return () => clearTimeout(timer);
-  }, [highlight, lightSize]);
+  }, [highlight, lightSize, material]);
   const lit = useMemo(
-    () => sphereLight(settled.highlight, settled.lightSize),
-    [settled.highlight, settled.lightSize],
+    () => sphereLight(settled.highlight, settled.lightSize, settled.material),
+    [settled],
   );
   const tones = useMemo(
     () =>
@@ -185,7 +189,7 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
         pressed && styles.pressed,
       ]}
     >
-      <Text style={styles.applyText} numberOfLines={1}>
+      <Text style={styles.applyText} numberOfLines={isTight(layout) ? 2 : 1}>
         {t('studio.useRamp')}
       </Text>
     </Pressable>
@@ -214,6 +218,7 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
             highlight,
             lightSize,
             ambient,
+            material,
           }}
           tones={tones}
           ball={ball}
@@ -307,6 +312,11 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
             swatches={swatches}
             onChange={setStudioBase}
           />
+        </StudioPopover>
+      )}
+      {popover && open === 'material' && (
+        <StudioPopover {...popover} testID="studio-popover-material" title={t('studio.material')}>
+          <ShadingMaterial material={material} base={activeBase} onChange={setMaterial} />
         </StudioPopover>
       )}
       {popover && open === 'floor' && (
@@ -516,6 +526,7 @@ const styles = StyleSheet.create({
   applyText: {
     ...type.labelButton,
     color: tokens.textOnPrimary,
+    textAlign: 'center',
   },
   back: {
     transform: [{ rotate: '90deg' }],

@@ -8,6 +8,9 @@ import {
   lightOf,
   linearRgb,
   lookNumbers,
+  type Material,
+  materialName,
+  MATERIALS,
   NEUTRAL_LOOK,
   SCENE,
   type SceneColors,
@@ -15,6 +18,7 @@ import {
   shownColor,
   sphereLight,
   sphereTones,
+  tonesOf,
   type Vec3,
 } from '../sphereScene';
 import { LIGHT_COLORS, oklabGray, oklabLightness, SHADING_PRESETS, SKY_COLORS } from '../studio';
@@ -28,7 +32,7 @@ const COLORS: SceneColors = {
   floor: '#7d7884',
   ambient: 0.3,
 };
-const usual = sphereLight(DEFAULT_HIGHLIGHT, 0.65);
+const usual = sphereLight(DEFAULT_HIGHLIGHT, 0.65, MATERIALS.satin);
 const hexes = (colors: Partial<SceneColors>, look = {}) =>
   sphereTones(usual, { ...COLORS, ...colors }, { ...NEUTRAL_LOOK, ...look }).map((t) => t.hex);
 
@@ -85,19 +89,32 @@ describe('light on the sphere against Blender Cycles', () => {
     const scene = SCENES[name];
     const lights = sceneLights(scene);
     const look = lookNumbers(scene, NEUTRAL_LOOK);
-    const { facets } = sphereLight(scene.highlight, scene.lightSize);
+    const light = sphereLight(scene.highlight, scene.lightSize, scene.material);
     const start = Object.keys(SCENES).indexOf(name) * across * down;
-    const errors = facets.map((facet) => {
-      const column = (PICTURE.width / 2 + facet.place.x * PICTURE.radius) / CELL;
-      const row = (PICTURE.height / 2 + facet.place.y * PICTURE.radius) / CELL;
+    const cycles = ({ x, y }: { x: number; y: number }) => {
+      const column = (PICTURE.width / 2 + x * PICTURE.radius) / CELL;
+      const row = (PICTURE.height / 2 + y * PICTURE.radius) / CELL;
       const at = (start + Math.floor(row) * across + Math.floor(column)) * 3;
-      const cycles = [...pixels.subarray(at, at + 3)] as Vec3;
-      return chroma.deltaE(shownColor(lightOf(facet, lights), look), shownColor(cycles, look));
-    });
-    errors.sort((a, b) => a - b);
+      return [...pixels.subarray(at, at + 3)] as Vec3;
+    };
+
+    const theirs = light.facets.map((facet) => cycles(facet.place));
+    theirs.push(cycles(clampHighlight(scene.highlight)));
+    const expected = tonesOf(theirs, look);
+    sphereTones(light, scene).forEach((tone, i) =>
+      expect(chroma.deltaE(tone.hex, expected[i].hex)).toBeLessThan(1.7),
+    );
+
+    const errors = light.facets
+      .map((facet, i) =>
+        chroma.deltaE(shownColor(lightOf(facet, lights), look), shownColor(theirs[i], look)),
+      )
+      .sort((a, b) => a - b);
+    // A cell on the edge of a sharp reflection holds both sides of it, and a facet only one
+    const sharp = scene.material.gloss > 0.6;
     const mean = errors.reduce((sum, e) => sum + e, 0) / errors.length;
-    expect(mean).toBeLessThan(0.5);
-    expect(errors[Math.floor(errors.length * 0.95)]).toBeLessThan(1.2);
+    expect(mean).toBeLessThan(sharp ? 1.1 : 0.5);
+    expect(errors[Math.floor(errors.length * 0.95)]).toBeLessThan(sharp ? 4 : 1.2);
   });
 });
 
@@ -153,9 +170,26 @@ describe('the 9 tones', () => {
   it('change little by little while a low lamp grows into the floor', () => {
     let before: string[] | undefined;
     for (let size = 0; size <= 1; size += 0.05) {
-      const tones = sphereTones(sphereLight({ x: -0.6, y: 0.25 }, size), COLORS).map((t) => t.hex);
+      const light = sphereLight({ x: -0.6, y: 0.25 }, size, MATERIALS.satin);
+      const tones = sphereTones(light, COLORS).map((t) => t.hex);
       tones.forEach((hex, i) => {
         if (before) expect(chroma.deltaE(hex, before[i])).toBeLessThan(1.8);
+      });
+      before = tones;
+    }
+  });
+
+  // Few places are as light as the edge of a sharp highlight, so one more could move a tone a lot
+  it.each([
+    ['glossy', { metal: false, gloss: 0.88 }],
+    ['the most polished metal', { metal: true, gloss: 1 }],
+  ])('change little by little on %s while the light turns', (_, material: Material) => {
+    let before: string[] | undefined;
+    for (let x = -0.5; x <= 0.5; x += 0.02) {
+      const light = sphereLight(clampHighlight({ x, y: -0.32 }), 0.1, material);
+      const tones = sphereTones(light, { ...COLORS, base: '#4b86d4' }).map((t) => t.hex);
+      tones.forEach((hex, i) => {
+        if (before) expect(chroma.deltaE(hex, before[i])).toBeLessThan(3);
       });
       before = tones;
     }
@@ -182,5 +216,37 @@ describe('the 9 tones', () => {
     const span = (list: string[]) => oklabLightness(list[0]) - oklabLightness(list[8]);
     expect(span(hexes({}, { contrast: 1 }))).toBeGreaterThan(span(hexes({})));
     expect(span(hexes({}, { contrast: 0 }))).toBeLessThan(span(hexes({})));
+  });
+});
+
+describe('materials', () => {
+  const tones = (material: Material, colors: Partial<SceneColors> = {}) =>
+    sphereTones(sphereLight(DEFAULT_HIGHLIGHT, 0.65, material), { ...COLORS, ...colors });
+
+  it('go by the name of the nearest paint, and metal stays metal', () => {
+    for (const [name, material] of Object.entries(MATERIALS))
+      expect(materialName(material)).toBe(name);
+    expect(materialName({ metal: false, gloss: 0.4 })).toBe('satin');
+    expect(materialName({ metal: false, gloss: 1 })).toBe('glossy');
+    expect(materialName({ metal: true, gloss: 0 })).toBe('metal');
+  });
+
+  it('move the light tones of paint and spread the whole ramp of metal', () => {
+    const [matte, glossy, metal] = [MATERIALS.matte, MATERIALS.glossy, MATERIALS.metal].map((m) =>
+      tones(m).map((tone) => tone.lightness),
+    );
+    expect(glossy[0]).toBeGreaterThan(matte[0] + 5);
+    expect(Math.abs(glossy[6] - matte[6])).toBeLessThan(3);
+    expect(metal[0] - metal[8]).toBeGreaterThan(glossy[0] - glossy[8] + 5);
+  });
+
+  it('tint what metal mirrors, but not what the coat of paint mirrors', () => {
+    const red = { base: '#c00000', light: '#ffffff', sky: '#ffffff', floor: '#808080', ambient: 1 };
+    const { facets } = sphereLight(DEFAULT_HIGHLIGHT, 0.65, MATERIALS.metal);
+    const [r, g] = lightOf(facets[facets.length >> 1], sceneLights(red));
+    expect(g).toBeLessThan(r / 5);
+    // Black paint still shows its highlight, and black metal shows next to nothing
+    const black = { base: '#000000' };
+    expect(tones(MATERIALS.glossy, black)[0].lightness).toBeGreaterThan(40);
   });
 });

@@ -152,6 +152,29 @@ describe('StudioView', () => {
     expect(chroma.deltaE(tone(1), light)).toBeLessThan(inShadow / 2);
   });
 
+  it('changes the material, which moves the light tones and names itself by the gloss', async () => {
+    await renderWithProviders(<StudioView layout="phone" />);
+    const label = () => screen.getByTestId('shading-swatch-0').props.accessibilityLabel;
+    const satin = label();
+    await fireEvent.press(screen.getByTestId('studio-dock-material'));
+    expect(screen.getByTestId('studio-material-satin')).toBeChecked();
+    await fireEvent.press(screen.getByTestId('studio-material-metal'));
+    expect(screen.getByTestId('studio-material-metal')).toBeChecked();
+    expect(screen.getByText(/^Mirrors the floor and the sky/)).toBeOnTheScreen();
+    expect(screen.getByText('70%')).toBeOnTheScreen();
+    // The palette follows once the choice stands
+    await waitFor(() => expect(label()).not.toBe(satin));
+
+    await fireEvent.press(screen.getByTestId('studio-material-satin'));
+    await waitFor(() => expect(label()).toBe(satin));
+    for (let i = 0; i < 20; i++) {
+      await fireEvent(screen.getByTestId('studio-gloss'), 'accessibilityAction', {
+        nativeEvent: { actionName: 'increment' },
+      });
+    }
+    expect(screen.getByTestId('studio-material-glossy')).toBeChecked();
+  });
+
   it('edits the light in its popover and goes back to a preset', async () => {
     await renderWithProviders(<StudioView layout="desktop" />);
     await fireEvent.press(screen.getByTestId('studio-dock-light'));

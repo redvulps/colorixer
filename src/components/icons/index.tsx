@@ -153,6 +153,13 @@ export const FloorIcon = ({ fill, ...p }: SwatchIconProps) => (
   </StrokeIcon>
 );
 
+export const MaterialIcon = (p: IconProps) => (
+  <StrokeIcon {...p}>
+    <Circle cx={12} cy={12} r={8.5} />
+    <Path d="M7.6 11.6A4.6 4.6 0 0 1 11.6 7.6M14.6 12.6v.01M12.2 15.6v.01M15.6 16v.01" />
+  </StrokeIcon>
+);
+
 export const TonesIcon = (p: IconProps) => (
   <StrokeIcon {...p}>
     <Path d="M4 7h8M18 7h2M4 17h2M12 17h8" />

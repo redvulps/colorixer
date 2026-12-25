@@ -1,15 +1,17 @@
 import type { ExpoWebGLRenderingContext } from 'expo-gl';
 
 import {
-  COAT,
-  COAT_STEPS,
+  amongFacets,
   type Highlight,
   lampCenter,
   lampRadius,
   type Look,
   lookNumbers,
+  type Material,
+  MIRROR_STEPS,
   SCENE,
   sceneLights,
+  surfaceOf,
 } from '@/src/utils/sphereScene';
 
 /** What the light meets on its way. All colors are the ones the user picked. */
@@ -21,6 +23,7 @@ export interface TracedScene {
   highlight: Highlight;
   lightSize: number;
   ambient: number;
+  material: Material;
 }
 
 /** Sphere on screen: center and radius, in dp from the top left of the stage */
@@ -62,10 +65,10 @@ const STEPS = (() => {
 })();
 
 /**
- * One batch of paths per pixel, averaged with the ones before. A sphere of matte paint under a
- * thin rough coat sits on a matte floor, lit by a round one-sided lamp and an even sky. The coat is
- * GGX with the Fresnel of each facet, and the paint gets the light that the coat as a whole lets by.
- * Each hit samples the lamp, then the path goes on until it leaves the scene.
+ * One batch of paths per pixel, averaged with the ones before. A sphere sits on a matte floor, lit
+ * by a round one-sided lamp and an even sky. It is matte paint under a thin coat, or metal. Both
+ * mirror light off GGX facets, each by its own angle, and the paint gets the light that the coat as
+ * a whole lets by. Each hit looks for the lamp, then the path goes on until it leaves the scene.
  * `scripts/reference` holds the same scene for Blender Cycles and measures one against the other.
  */
 const TRACE = `#version 300 es
@@ -84,7 +87,10 @@ uniform vec3 uLight;
 uniform vec3 uSky;
 uniform vec3 uFloor;
 uniform vec3 uBase;
-uniform float uCoat[${COAT_STEPS + 1}];
+uniform bool uMetal;
+uniform float uAlpha2;
+uniform float uMirrored[${MIRROR_STEPS + 1}];
+uniform vec3 uAmong;
 out vec4 color;
 ${HASH}
 const uvec4 STEPS[3] = uvec4[](${STEPS.join(', ')});
@@ -93,7 +99,7 @@ vec4 even(int use, uvec2 pixel, uint path) {
   return vec4((pcg(uvec4(pixel, 0u, uint(use) + 1000u)) + path * STEPS[use]) >> 8u) / 16777216.0;
 }
 const float TAU = 6.2831853;
-const float ALPHA2 = ${f(SCENE.roughness ** 4)};
+const float AIMS = 12.0;
 const vec3 CAMERA = vec3(0.0, ${f(SCENE.distance * Math.sin(SCENE.pitch))}, ${f(SCENE.distance * Math.cos(SCENE.pitch))});
 const vec3 UP = vec3(0.0, ${f(Math.cos(SCENE.pitch))}, ${f(-Math.sin(SCENE.pitch))});
 const vec3 AHEAD = vec3(0.0, ${f(-Math.sin(SCENE.pitch))}, ${f(-Math.cos(SCENE.pitch))});
@@ -139,30 +145,65 @@ float fresnel(float c) {
   float b = (c * (g + c) - 1.0) / (c * (g - c) + 1.0);
   return 0.5 * a * a * (1.0 + b * b);
 }
-float smithRoot(float c) { return sqrt(ALPHA2 + (1.0 - ALPHA2) * c * c); }
-// All the light the coat mirrors
-float coatAt(float nv) {
-  float x = clamp(nv, 0.0, 1.0) * ${f(COAT_STEPS)};
-  int i = min(int(x), ${COAT_STEPS - 1});
-  return mix(uCoat[i], uCoat[i + 1], x - float(i));
+float smithRoot(float c) { return sqrt(uAlpha2 + (1.0 - uAlpha2) * c * c); }
+// All the light the surface mirrors
+float mirroredAt(float nv) {
+  float x = clamp(nv, 0.0, 1.0) * ${f(MIRROR_STEPS)};
+  int i = min(int(x), ${MIRROR_STEPS - 1});
+  return mix(uMirrored[i], uMirrored[i + 1], x - float(i));
 }
-// Reflection of the coat times pi and the cosine
-float gloss(vec3 n, vec3 v, vec3 l) {
+// Color that one facet gives the light it mirrors
+vec3 facetTint(float vh) {
+  if (!uMetal) return vec3(fresnel(vh));
+  float away = max(0.0, 1.0 - vh);
+  float squared = away * away;
+  return mix(uBase, vec3(1.0), squared * squared * away);
+}
+// How likely the facets are to mirror v to l, times pi. The cross product keeps small angles exact.
+float byFacets(vec3 n, vec3 v, vec3 l) {
+  vec3 h = normalize(v + l);
+  vec3 across = cross(n, h);
+  float nh = dot(n, h);
+  float k = dot(across, across) + uAlpha2 * nh * nh;
+  float nv = max(1e-4, dot(n, v));
+  return uAlpha2 / (k * k) * 0.5 / (nv + smithRoot(nv));
+}
+// Share of the light sent to l that the other facets let through
+float unblocked(vec3 n, vec3 v, vec3 l) {
   float nl = dot(n, l);
   if (nl <= 0.0) return 0.0;
   float nv = max(1e-4, dot(n, v));
-  vec3 h = normalize(v + l);
-  float nh = dot(n, h);
-  float k = nh * nh * (ALPHA2 - 1.0) + 1.0;
-  return fresnel(max(0.0, dot(v, h))) * nl * ALPHA2 / (k * k) * 0.5 / (nv * smithRoot(nl) + nl * smithRoot(nv));
+  float rv = smithRoot(nv);
+  return nl * (nv + rv) / (nv * smithRoot(nl) + nl * rv);
 }
-vec3 fromLamp(vec3 n, vec3 v, float coat, vec4 ray) {
-  float paint = max(0.0, dot(n, ray.xyz));
-  return uLight * ray.w * (uBase * ((1.0 - coat) * paint) + gloss(n, v, ray.xyz));
+// Brightness of the lamp itself
+float glow() { return 1.0 + dot(uLamp, uLamp) / (uLampRadius * uLampRadius); }
+
+// Small highlights are easier to find by mirroring the view and large ones by aiming at the lamp, so
+// both ways share the work (Veach and Guibas 1995). aims is how many times a hit aims at the lamp.
+vec3 byAiming(vec3 n, vec3 v, vec3 paint, vec3 gain, vec4 ray, float aims) {
+  float nl = dot(n, ray.xyz);
+  if (nl <= 0.0 || ray.w <= 0.0) return vec3(0.0);
+  float found = byFacets(n, v, ray.xyz);
+  float aimed = aims * glow() / ray.w;
+  vec3 tint = gain * facetTint(sqrt(max(0.0, 0.5 + 0.5 * dot(v, ray.xyz))));
+  return uLight * ray.w * (paint * nl + tint * (found * unblocked(n, v, ray.xyz) * aimed / (aimed + found)));
 }
-// A mirror direction off the rough coat, picked by the facets the viewer sees (Heitz 2018)
+vec3 byMirroring(vec3 n, vec3 v, vec3 l, float aims) {
+  vec3 axis = normalize(uLamp);
+  float facing = dot(l, axis);
+  if (facing <= 0.0) return vec3(0.0);
+  float reach = dot(uLamp - n, axis) / facing;
+  vec3 at = n + l * reach;
+  float r2 = uLampRadius * uLampRadius;
+  if (at.y < -1.0 || dot(at - uLamp, at - uLamp) > r2) return vec3(0.0);
+  float found = byFacets(n, v, l);
+  float aimed = aims * reach * reach / (facing * r2);
+  return uLight * (glow() * found / (aimed + found));
+}
+// A mirror direction off the rough surface, picked by the facets the viewer sees (Heitz 2018)
 vec3 glossRay(vec3 n, vec3 v, vec2 u) {
-  float alpha = sqrt(ALPHA2);
+  float alpha = sqrt(uAlpha2);
   mat2x3 frame = basis(n);
   vec3 local = vec3(v * frame, dot(v, n));
   vec3 s = normalize(vec3(alpha * local.xy, local.z));
@@ -196,33 +237,35 @@ vec4 trace(vec2 pixel, uvec4 seed, uint path, mat2x3 frame) {
     if (ball > 0.0) {
       vec3 n = normalize(o + d * ball);
       vec3 v = -d;
-      float coat = coatAt(dot(n, v));
+      float mirrored = mirroredAt(dot(n, v));
+      vec3 paint = uMetal ? vec3(0.0) : uBase * (1.0 - mirrored);
+      vec3 gain = uMetal ? 1.0 + uAmong * ((1.0 - mirrored) / mirrored) : vec3(1.0);
+      float aims = bounce == 0 ? AIMS : 1.0;
       if (bounce == 0) {
         // An even spread over the lamp, turned at random, keeps the sphere clean from the start
         seen = 1.0;
         vec3 sum = vec3(0.0);
-        for (int i = 0; i < 12; i++) {
-          vec2 at = vec2(fract(float(i) * 0.3819660 + u.z), (float(i) + u.w) / 12.0);
-          sum += fromLamp(n, v, coat, lampRay(n, frame, at));
+        for (float i = 0.0; i < AIMS; i++) {
+          vec2 at = vec2(fract(i * 0.3819660 + u.z), (i + u.w) / AIMS);
+          sum += byAiming(n, v, paint, gain, lampRay(n, frame, at), AIMS);
         }
-        found = sum / 12.0;
+        found = sum / AIMS;
       } else {
-        found += carried * fromLamp(n, v, coat, lampRay(n, frame, u.zw));
+        found += carried * byAiming(n, v, paint, gain, lampRay(n, frame, u.zw), 1.0);
       }
-      float chance = clamp(coat, 0.15, 0.85);
+      vec3 l = glossRay(n, v, u.xy);
+      vec3 sent = gain * facetTint(sqrt(max(0.0, 0.5 + 0.5 * dot(v, l)))) * unblocked(n, v, l);
+      if (dot(n, l) > 0.0) found += carried * sent * byMirroring(n, v, l, aims);
+      float chance = uMetal ? 1.0 : clamp(mirrored, 0.15, 0.85);
       seed.w += 1u;
       float pick = bounce == 0 ? start.z : bounce == 1 ? start.w : random(seed).x;
       if (pick < chance) {
-        d = glossRay(n, v, u.xy);
-        float nl = dot(n, d);
-        if (nl <= 0.0) break;
-        float nv = max(1e-4, dot(n, v));
-        float rv = smithRoot(nv);
-        float facet = fresnel(sqrt(max(0.0, 0.5 + 0.5 * dot(v, d))));
-        carried *= facet / chance * nl * (nv + rv) / (nv * smithRoot(nl) + nl * rv);
+        if (dot(n, l) <= 0.0) break;
+        d = l;
+        carried *= sent / chance;
       } else {
         d = cosineRay(n, u.xy);
-        carried *= uBase * ((1.0 - coat) / (1.0 - chance));
+        carried *= paint / (1.0 - chance);
       }
       o = n;
       fromSphere = true;
@@ -524,7 +567,12 @@ export class PathTracer {
     gl.uniform3f(this.at(trace, 'uSky'), ...sky);
     gl.uniform3f(this.at(trace, 'uFloor'), ...floor);
     gl.uniform3f(this.at(trace, 'uBase'), ...base);
-    gl.uniform1fv(this.at(trace, 'uCoat'), COAT);
+    const { metal, alpha2, mirrored, mean } = surfaceOf(scene.material);
+    gl.uniform1i(this.at(trace, 'uMetal'), metal ? 1 : 0);
+    gl.uniform1f(this.at(trace, 'uAlpha2'), alpha2);
+    gl.uniform1fv(this.at(trace, 'uMirrored'), mirrored);
+    const [r, g, b] = base.map((v) => amongFacets(v, mean));
+    gl.uniform3f(this.at(trace, 'uAmong'), r, g, b);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     this.targets = [next, previous];
     this.frame++;

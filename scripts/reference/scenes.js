@@ -19,6 +19,7 @@ const usual = {
   highlight: { x: -0.26, y: -0.32 },
   lightSize: 0.65,
   ambient: 0.3,
+  material: { metal: false, gloss: 0.55 },
 };
 const white = { base: '#ffffff', light: '#ffffff', sky: '#ffffff', floor: '#ffffff' };
 const night = { base: '#f2c14e', light: '#829eff', sky: '#8f8cd0', floor: '#4ca56a' };
@@ -35,6 +36,22 @@ const SCENES = {
   night: { ...usual, ...night },
   skyOnly: { ...usual, light: '#000000', ambient: 1 },
   vivid: { ...usual, base: '#ff0000' },
+  matte: { ...usual, material: { metal: false, gloss: 0 } },
+  glossy: { ...usual, material: { metal: false, gloss: 0.88 } },
+  mirrorCoat: {
+    ...usual,
+    highlight: { x: -0.6, y: 0.25 },
+    lightSize: 0.2,
+    material: { metal: false, gloss: 1 },
+  },
+  metal: { ...usual, material: { metal: true, gloss: 0.7 } },
+  mirrorMetal: {
+    ...usual,
+    highlight: { x: 0.35, y: -0.45 },
+    lightSize: 0,
+    material: { metal: true, gloss: 1 },
+  },
+  roughMetal: { ...usual, ...night, material: { metal: true, gloss: 0.1 } },
 };
 
 /** The same scene in the numbers that Blender needs. `app` is the module sphereScene.ts. */
@@ -53,7 +70,8 @@ function jobOf(app, name) {
     lampRadius: radius,
     lamp: lamp.map((v) => (v * (radius ** 2 + distance ** 2)) / radius ** 2),
     ...colors,
-    roughness: SCENE.roughness,
+    roughness: app.roughnessOf(scene.material),
+    metal: scene.material.metal,
     ior: SCENE.ior,
   };
 }

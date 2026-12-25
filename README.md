@@ -146,20 +146,25 @@ The extraction (`src/utils/extract.ts`) follows published, open methods rather t
 
 ### The Studio light
 
-The sphere in the Studio is path traced on the GPU (`src/components/Studio/pathTracer.ts`): matte paint under a rough clear coat (Lambert under GGX with roughness 0.45 and an index of refraction of 1.5) on a matte floor, lit by a round lamp and an even sky. Light is followed for up to 24 bounces, and nothing is tuned by eye along the way. The scene lives in `src/utils/sphereScene.ts`.
+The sphere in the Studio is path traced on the GPU (`src/components/Studio/pathTracer.ts`): a ball of the chosen material on a matte floor, lit by a round lamp and an even sky. Light is followed for up to 24 bounces, and nothing is tuned by eye along the way. The scene lives in `src/utils/sphereScene.ts`.
 
-- **Coat**: each of its tiny facets mirrors light by its own angle, and the paint gets what the coat as a whole lets by. This is how the Principled material of Blender layers the two.
+- **Paint** (Matte, Satin, Glossy) is a matte color under a clear coat: Lambert under GGX with an index of refraction of 1.5. Each tiny facet of the coat mirrors light by its own angle, and the paint gets what the coat as a whole lets by. This is how the Principled material of Blender layers the two.
+- **Metal** has no paint. Its facets mirror the lamp, the sky and the floor, tinted with the base color. The light that a rough metal bounces from facet to facet is added back (Kulla and Conty, 2017; Turquin, 2019).
+- **Gloss** is 1 minus the roughness in Blender: 0% for Matte, 55% for Satin, 88% for Glossy and 70% for Metal.
 - **Exposure**: paint that faces the lamp gets 1.6 times the light at which it shows its own color, so the base color sits in the middle of the ramp.
 - **Screen**: luminance is shown as it is up to 0.6 and nears white slowly above that. Colors too vivid for the screen keep their OKLab lightness and hue and lose chroma. Colors close to that limit give up as much as 5% of their chroma, so no edge shows on the sphere where the limit starts.
 - **The 9 tones** come from the same light, followed to about 400 points of the sphere with fixed rays, so the same settings always give the same palette. Rays go only to the part of the lamp above the floor.
 - **Hue shift and Contrast** change the finished picture and the tones alike. At 0% and 50% they do nothing, and what you see is the simulation.
 
-Both are checked against [Blender Cycles](https://www.cycles-renderer.org), on ten scenes rendered with its own Principled material and no fitted factor (`scripts/reference`). The numbers are ΔE2000 on screen colors, where 1 is about the smallest difference an eye notices:
+Both are checked against [Blender Cycles](https://www.cycles-renderer.org), on sixteen scenes, six of them for the materials, rendered with its own Principled material and no fitted factor (`scripts/reference`). The numbers are ΔE2000 on screen colors, where 1 is about the smallest difference an eye notices:
 
-|                       | Command                | Must stay under                           |
-| --------------------- | ---------------------- | ----------------------------------------- |
-| Shader                | `yarn reference:check` | 1 for 95% of the picture, in every scene  |
-| Tones, point by point | `yarn test:ci`         | 0.5 on average, 1.2 for 95% of the points |
+|                             | Command                | Must stay under                           |
+| --------------------------- | ---------------------- | ----------------------------------------- |
+| Shader                      | `yarn reference:check` | 1 for 95% of the picture, in every scene  |
+| The 9 tones                 | `yarn test:ci`         | 1.7 for each tone, in every scene         |
+| Light behind them, by point | `yarn test:ci`         | 0.5 on average, 1.2 for 95% of the points |
+
+Above a gloss of 60% the last row is 1.1 and 4: Blender's picture is compared in cells of 8 pixels, and a cell on the edge of a sharp reflection holds both sides of it.
 
 `reference:check` draws the scenes with the app's own shader in a headless Chromium. After a change to the scene, `yarn reference:render` renders the reference again; it needs Blender 5.
 

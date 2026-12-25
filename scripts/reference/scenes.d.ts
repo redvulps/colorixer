@@ -3,6 +3,7 @@ import type * as sphereScene from '../../src/utils/sphereScene';
 type Scene = sphereScene.SceneColors & {
   highlight: sphereScene.Highlight;
   lightSize: number;
+  material: sphereScene.Material;
 };
 
 export const CELL: number;

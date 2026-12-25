@@ -70,6 +70,7 @@ def add_sphere(job):
     skin.inputs["Base Color"].default_value = (*job["base"], 1)
     skin.inputs["Roughness"].default_value = job["roughness"]
     skin.inputs["IOR"].default_value = job["ior"]
+    skin.inputs["Metallic"].default_value = float(job["metal"])
     links.new(skin.outputs[0], out.inputs[0])
     sphere.data.materials.append(paint)
 

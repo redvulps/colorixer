@@ -20,8 +20,7 @@ export const SCENE = {
   spreadRange: 0.42,
   /** Light on the center of the sphere when it faces the lamp. At 1 paint shows its own color. */
   exposure: 1.6,
-  /** Clear coat over the paint */
-  roughness: 0.45,
+  /** How much the clear coat over the paint bends light */
   ior: 1.5,
   /** Bounces a path may take. White on white still sends light back after 8 where they touch. */
   bounces: 24,
@@ -30,6 +29,29 @@ export const SCENE = {
   /** Share of the chroma over which vivid colors ease into the brightest the screen can show */
   ease: 0.2,
 } as const;
+
+/** What the sphere is made of */
+export interface Material {
+  /** Metal has no paint. It tints the light it mirrors with the base color. */
+  metal: boolean;
+  /** 0 spreads the mirrored light all around, 1 is close to a mirror */
+  gloss: number;
+}
+
+export const MATERIALS = {
+  matte: { metal: false, gloss: 0 },
+  satin: { metal: false, gloss: 0.55 },
+  glossy: { metal: false, gloss: 0.88 },
+  metal: { metal: true, gloss: 0.7 },
+} as const satisfies Record<string, Material>;
+export type MaterialName = keyof typeof MATERIALS;
+
+/** The material that a paint or metal with this gloss goes by */
+export function materialName({ metal, gloss }: Material): MaterialName {
+  if (metal) return 'metal';
+  if (gloss < 0.28) return 'matte';
+  return gloss < 0.72 ? 'satin' : 'glossy';
+}
 
 /** Where the highlight sits on the sphere, from its center in radii: x right, y down */
 export interface Highlight {
@@ -127,8 +149,9 @@ export function linearRgb(hex: string): Vec3 {
     .map((v) => linear(v / 255)) as Vec3;
 }
 
-const ALPHA2 = SCENE.roughness ** 4;
-const smithRoot = (c: number) => Math.sqrt(ALPHA2 + (1 - ALPHA2) * c * c);
+/** Roughness as Blender counts it. A perfect mirror would leave nothing to spread. */
+export const roughnessOf = ({ gloss }: Material) => Math.max(0.05, 1 - gloss);
+const smithRoot = (alpha2: number, c: number) => Math.sqrt(alpha2 + (1 - alpha2) * c * c);
 /** Share of the light a smooth facet of the coat mirrors, by the cosine of the angle to it */
 export function fresnel(c: number): number {
   const g = Math.sqrt(SCENE.ior ** 2 - 1 + c * c);
@@ -144,9 +167,12 @@ const spiral = (i: number, n: number, turn = 0): [number, number] => {
   return [r * Math.cos(i * GOLDEN + turn), r * Math.sin(i * GOLDEN + turn)];
 };
 
-/** Mirrors v off the rough coat, at one of the facets it sees (Heitz 2018). x and y pick it. */
-function offCoat([v0, v1, v2]: Vec3, x: number, y0: number): { l: Vec3; vh: number } {
-  const alpha = Math.sqrt(ALPHA2);
+/**
+ * Mirrors v off a rough surface, at one of the facets it sees (Heitz 2018). x and y pick it. `m` is
+ * the way the facet faces and `vh` the cosine between it and v.
+ */
+function offFacet([v0, v1, v2]: Vec3, alpha2: number, x: number, y0: number) {
+  const alpha = Math.sqrt(alpha2);
   const s = normalize([alpha * v0, alpha * v1, v2]);
   const flat = Math.hypot(s[0], s[1]);
   const t1: Vec3 = flat > 0 ? [-s[1] / flat, s[0] / flat, 0] : [1, 0, 0];
@@ -155,36 +181,69 @@ function offCoat([v0, v1, v2]: Vec3, x: number, y0: number): { l: Vec3; vh: numb
   const h = turned([t1, cross(s, t1)], s, x, y, Math.sqrt(Math.max(0, 1 - x * x - y * y)));
   const m = normalize([alpha * h[0], alpha * h[1], Math.max(0, h[2])]);
   const vh = v0 * m[0] + v1 * m[1] + v2 * m[2];
-  return { l: [2 * vh * m[0] - v0, 2 * vh * m[1] - v1, 2 * vh * m[2] - v2], vh };
+  const l: Vec3 = [2 * vh * m[0] - v0, 2 * vh * m[1] - v1, 2 * vh * m[2] - v2];
+  return { l, m, vh };
 }
 /** Share of the light sent to l that the other facets let through */
-const unblocked = (nv: number, nl: number) =>
-  (nl * (nv + smithRoot(nv))) / (nv * smithRoot(nl) + nl * smithRoot(nv));
+const unblocked = (alpha2: number, nv: number, nl: number) =>
+  (nl * (nv + smithRoot(alpha2, nv))) / (nv * smithRoot(alpha2, nl) + nl * smithRoot(alpha2, nv));
 
-export const COAT_STEPS = 16;
-/**
- * All the light the rough coat mirrors, by the cosine of the view, from 0 to 1 in even steps. The
- * paint below gets the rest. A smooth coat would mirror far more at the rim than this one does.
- */
-export const COAT = Array.from({ length: COAT_STEPS + 1 }, (_, i) => {
-  const nv = Math.max(1e-3, i / COAT_STEPS);
-  let sum = 0;
-  for (let k = 0; k < 64; k++) {
-    const { l, vh } = offCoat([Math.sqrt(1 - nv * nv), 0, nv], ...spiral(k, 64));
-    if (l[2] > 0) sum += fresnel(vh) * unblocked(nv, l[2]);
-  }
-  return sum / 64;
-});
-function coatAt(nv: number) {
-  const i = Math.min(COAT_STEPS - 1, Math.floor(nv * COAT_STEPS));
-  return COAT[i] + (COAT[i + 1] - COAT[i]) * (nv * COAT_STEPS - i);
+export const MIRROR_STEPS = 16;
+/** The material as the light meets it */
+export interface Surface {
+  metal: boolean;
+  /** Square of how far the facets turn from the surface */
+  alpha2: number;
+  /**
+   * All the light the surface mirrors, by the cosine of the view, from 0 to 1 in even steps. The
+   * paint under a coat gets the rest. Metal has none, so there it is what a white metal sends back
+   * with one bounce, and `amongFacets` adds the others.
+   */
+  mirrored: number[];
+  /** The mean of it over all views */
+  mean: number;
 }
-const COAT_MEAN =
-  COAT.reduce((sum, share, i) => sum + share * i, 0) / COAT.reduce((sum, _, i) => sum + i, 0);
+
+let lastSurface: { key: string; surface: Surface } | undefined;
+export function surfaceOf(material: Material): Surface {
+  const { metal } = material;
+  const alpha2 = roughnessOf(material) ** 4;
+  const key = `${metal} ${alpha2}`;
+  if (lastSurface?.key === key) return lastSurface.surface;
+  const mirrored = Array.from({ length: MIRROR_STEPS + 1 }, (_, i) => {
+    const nv = Math.max(1e-3, i / MIRROR_STEPS);
+    let sum = 0;
+    for (let k = 0; k < 64; k++) {
+      const { l, vh } = offFacet([Math.sqrt(1 - nv * nv), 0, nv], alpha2, ...spiral(k, 64));
+      if (l[2] > 0) sum += (metal ? 1 : fresnel(vh)) * unblocked(alpha2, nv, l[2]);
+    }
+    return sum / 64;
+  });
+  const mean =
+    mirrored.reduce((sum, share, i) => sum + share * i, 0) /
+    mirrored.reduce((sum, _, i) => sum + i, 0);
+  const surface = { metal, alpha2, mirrored, mean };
+  lastSurface = { key, surface };
+  return surface;
+}
+function mirroredAt({ mirrored }: Surface, nv: number) {
+  const i = Math.min(MIRROR_STEPS - 1, Math.floor(nv * MIRROR_STEPS));
+  return mirrored[i] + (mirrored[i + 1] - mirrored[i]) * (nv * MIRROR_STEPS - i);
+}
+
+/**
+ * Light that rough metal of this color sends back after more than one facet, as a share of the
+ * light a single bounce loses between them (Kulla and Conty 2017, Turquin 2019)
+ */
+export function amongFacets(base: number, mean: number): number {
+  const tint = base + (1 - base) / 21;
+  return (tint * mean) / (1 - tint * (1 - mean));
+}
 
 const LAMP_ROWS = 6;
 const LAMP_COLUMNS = 4;
 const PAINT_RAYS = 48;
+/** Mirrored rays. Metal shows nothing else, so it takes as many as the paint. */
 const COAT_RAYS = 12;
 /** Points on the sphere, across and down */
 const GRID = 24;
@@ -201,13 +260,19 @@ interface Arriving {
 
 /** What one visible point of the sphere sends to the camera, before any color */
 interface Facet {
-  /** Off the paint: straight from the lamp and sky, off a white floor, off sphere then floor */
+  /**
+   * With the base color, off the paint or mirrored by metal: straight from the lamp and sky, off a
+   * white floor, off sphere then floor
+   */
   paint: Arriving;
   floor: Arriving;
   again: Arriving;
-  /** The same mirrored by the coat */
+  /** Mirrored without it, by the coat or by the edge of metal */
   coat: Arriving;
   coatFloor: Arriving;
+  /** Light that a single bounce loses between the facets of metal, as a share of the light sent */
+  lost: number;
+  mean: number;
 }
 
 /** Share of a disc of radius 1 that lies below the height t */
@@ -256,7 +321,7 @@ function lampRays(p: Vec3, lamp: Vec3, points: LampPoint[], radius: number): [Ve
 }
 
 /** Light on the floor around the sphere, as a function of the place */
-function floorTable(lamp: Vec3, points: LampPoint[], radius: number) {
+function floorTable(lamp: Vec3, points: LampPoint[], radius: number, bounced: number) {
   const turn = Math.atan2(lamp[2], lamp[0]);
   const table: { lamp: number; sky: number; byLamp: number; bySky: number }[] = [];
   for (let ring = 0; ring <= RINGS; ring++) {
@@ -290,8 +355,8 @@ function floorTable(lamp: Vec3, points: LampPoint[], radius: number) {
         cell.bySky += up * (0.5 + 0.5 * n[1]);
       }
       if (weight > 0) {
-        cell.byLamp *= (filled * (1 - COAT_MEAN)) / weight;
-        cell.bySky *= (filled * (1 - COAT_MEAN)) / weight;
+        cell.byLamp *= (filled * bounced) / weight;
+        cell.bySky *= (filled * bounced) / weight;
       }
       table.push(cell);
     }
@@ -326,62 +391,101 @@ export interface SphereLight {
  * Follows the light to the part of the sphere the camera sees. The rays are fixed, so the same
  * settings always give the same palette, and colors come later, so changing one costs little.
  */
-export function sphereLight(highlight: Highlight, size: number): SphereLight {
+export function sphereLight(highlight: Highlight, size: number, material: Material): SphereLight {
   const lamp = lampCenter(highlight);
   const radius = lampRadius(size);
   const points = lampPoints(lamp, radius);
-  const floorAt = floorTable(lamp, points, radius);
+  const surface = surfaceOf(material);
+  const { metal, alpha2, mean } = surface;
+  const floorAt = floorTable(lamp, points, radius, metal ? 1 : 1 - mean);
+  const rays = metal ? PAINT_RAYS : COAT_RAYS;
+  const axis = along([0, 0, 0], lamp, 1 / SCENE.lampDistance);
+  /** Brightness of the lamp itself, where 1 is the light it gives the center of the scene */
+  const glow = (SCENE.lampDistance ** 2 + radius ** 2) / radius ** 2;
 
   const facetAt = (place: Highlight, turn: number): Facet => {
     const { n, d: look } = seenAt(place);
     const v = along([0, 0, 0], look, -1);
     const nv = Math.max(1e-4, dot(n, v));
-    const mirror = coatAt(nv);
+    const rv = smithRoot(alpha2, nv);
+    const mirrored = mirroredAt(surface, nv);
+    const under = metal ? 0 : 1 - mirrored;
     const facet: Facet = {
-      paint: { lamp: 0, sky: (1 - mirror) * (0.5 + 0.5 * n[1]) },
+      paint: { lamp: 0, sky: under * (0.5 + 0.5 * n[1]) },
       floor: { lamp: 0, sky: 0 },
       again: { lamp: 0, sky: 0 },
       coat: { lamp: 0, sky: 0 },
       coatFloor: { lamp: 0, sky: 0 },
+      lost: metal ? (1 - mirrored) / mirrored : 0,
+      mean,
     };
+    /** Shares that a facet mirrors with the base color and without it */
+    const split = (vh: number) => {
+      const white = metal ? (1 - vh) ** 5 : fresnel(vh);
+      return [metal ? 1 - white : 0, white];
+    };
+    /** How likely the facets are to mirror v this way, for all the rays, times pi */
+    const byFacets = (nh2: number) =>
+      ((rays * alpha2) / (1 - nh2 + alpha2 * nh2) ** 2) * (0.5 / (nv + rv));
+
+    // Small highlights are easier to find by mirroring the view and large ones by aiming at the
+    // lamp, so both ways share the work (Veach and Guibas 1995)
     for (const [l, strength] of lampRays(n, lamp, points, radius)) {
       const nl = dot(n, l);
-      if (nl <= 0) continue;
-      facet.paint.lamp += (1 - mirror) * strength * nl;
+      if (nl <= 0 || strength <= 0) continue;
+      facet.paint.lamp += under * strength * nl;
       const h = normalize(along(v, l, 1));
-      const nh = dot(n, h);
-      const k = nh * nh * (ALPHA2 - 1) + 1;
-      facet.coat.lamp +=
-        (fresnel(dot(v, h)) * strength * nl * ALPHA2 * 0.5) /
-        (k * k * (nv * smithRoot(nl) + nl * smithRoot(nv)));
+      const found = byFacets(dot(n, h) ** 2);
+      const aimed = glow / strength;
+      const sent =
+        (((found / rays) * nl * (nv + rv)) / (nv * smithRoot(alpha2, nl) + nl * rv)) * strength;
+      const [tinted, white] = split(dot(v, h));
+      facet.paint.lamp += (tinted * sent * aimed) / (aimed + found);
+      facet.coat.lamp += (white * sent * aimed) / (aimed + found);
     }
     const sides = basis(n);
-    for (let i = 0; i < PAINT_RAYS; i++) {
+    for (let i = 0; i < (metal ? 0 : PAINT_RAYS); i++) {
       const [x, y] = spiral(i, PAINT_RAYS, turn);
       const d = turned(sides, n, x, y, Math.sqrt(1 - x * x - y * y));
       if (d[1] > -1e-3) continue;
       const far = -(n[1] + 1) / d[1];
       const there = floorAt(n[0] + d[0] * far, n[2] + d[2] * far);
-      const share = (1 - mirror) / PAINT_RAYS;
+      const share = under / PAINT_RAYS;
       facet.floor.lamp += share * there.lamp;
       facet.floor.sky += share * there.sky;
       facet.again.lamp += share * there.byLamp;
       facet.again.sky += share * there.bySky;
     }
     const seen: Vec3 = [dot(v, sides[0]), dot(v, sides[1]), nv];
-    for (let i = 0; i < COAT_RAYS; i++) {
-      const { l, vh } = offCoat(seen, ...spiral(i, COAT_RAYS, turn));
+    for (let i = 0; i < rays; i++) {
+      const { l, m, vh } = offFacet(seen, alpha2, ...spiral(i, rays, turn));
       if (l[2] <= 0) continue;
       const d = turned(sides, n, ...l);
-      const share = (fresnel(vh) * unblocked(nv, l[2])) / COAT_RAYS;
+      const share = unblocked(alpha2, nv, l[2]) / rays;
+      const [tinted, white] = split(vh);
+      const facing = dot(d, axis);
+      const reach = (SCENE.lampDistance - dot(n, axis)) / facing;
+      const at = along(n, d, reach);
+      const off = Math.hypot(at[0] - lamp[0], at[1] - lamp[1], at[2] - lamp[2]);
+      if (facing > 0 && off < radius && at[1] > -1) {
+        const found = byFacets(m[2] ** 2);
+        const aimed = reach ** 2 / (facing * radius ** 2 * points[0].share);
+        facet.paint.lamp += (tinted * share * glow * found) / (aimed + found);
+        facet.coat.lamp += (white * share * glow * found) / (aimed + found);
+      }
       if (d[1] > -1e-3) {
-        facet.coat.sky += share;
+        facet.paint.sky += tinted * share;
+        facet.coat.sky += white * share;
         continue;
       }
       const far = -(n[1] + 1) / d[1];
       const there = floorAt(n[0] + d[0] * far, n[2] + d[2] * far);
-      facet.coatFloor.lamp += share * there.lamp;
-      facet.coatFloor.sky += share * there.sky;
+      facet.floor.lamp += tinted * share * there.lamp;
+      facet.floor.sky += tinted * share * there.sky;
+      facet.again.lamp += tinted * share * there.byLamp;
+      facet.again.sky += tinted * share * there.bySky;
+      facet.coatFloor.lamp += white * share * there.lamp;
+      facet.coatFloor.sky += white * share * there.sky;
     }
     return facet;
   };
@@ -422,11 +526,11 @@ export function sceneLights({ base, light, sky, floor, ambient }: SceneColors): 
 export function lightOf(facet: Facet, { base, lamp, sky, floor }: Lights): Vec3 {
   return [0, 1, 2].map((k) => {
     const from = (part: Arriving) => lamp[k] * part.lamp + sky[k] * part.sky;
-    return (
+    const first =
       base[k] * (from(facet.paint) + floor[k] * (from(facet.floor) + base[k] * from(facet.again))) +
       from(facet.coat) +
-      floor[k] * from(facet.coatFloor)
-    );
+      floor[k] * from(facet.coatFloor);
+    return first * (1 + facet.lost * amongFacets(base[k], facet.mean));
   }) as Vec3;
 }
 
@@ -544,6 +648,8 @@ export const shownColor = (c: Vec3, look: ReturnType<typeof lookNumbers>) =>
   toScreen(develop(c, look));
 
 const STEPS = [4, 3, 2, 1, 0, -1, -2, -3, -4] as const;
+/** Places on the sphere that a tone takes its color from, at least */
+const ENOUGH_PLACES = 16;
 
 /**
  * The 9 tones of the lit sphere: from its highlight to its darkest shadow, with the base color
@@ -554,11 +660,16 @@ export function sphereTones(
   colors: SceneColors,
   look: Pick<Look, 'hueShift' | 'contrast'> = NEUTRAL_LOOK,
 ): ShadingTone[] {
-  const numbers = lookNumbers(colors, look);
   const lights = sceneLights(colors);
-  const shown = [...facets, brightest]
-    .map((facet) => develop(lightOf(facet, lights), numbers))
-    .sort((p, q) => q[0] - p[0]);
+  return tonesOf(
+    [...facets, brightest].map((facet) => lightOf(facet, lights)),
+    lookNumbers(colors, look),
+  );
+}
+
+/** The 9 tones of a picture of the sphere, from the linear light of its places */
+export function tonesOf(places: Vec3[], numbers: ReturnType<typeof lookNumbers>): ShadingTone[] {
+  const shown = places.map((light) => develop(light, numbers)).sort((p, q) => q[0] - p[0]);
   const lightest = shown[0][0];
   // One point alone would make the tone jump while the light moves
   const deep = shown.slice(-Math.ceil(shown.length * 0.03));
@@ -570,14 +681,17 @@ export function sphereTones(
   return STEPS.map((step) => {
     const end = step > 0 ? lightest : darkest;
     const L = middle + ((end - middle) * Math.abs(step)) / 4;
-    const width = Math.max(1e-3, (0.4 * Math.abs(end - middle)) / 4);
-    let [a, b, total] = [0, 0, 1e-12];
-    for (const tone of shown) {
-      const weight = Math.exp(-(((tone[0] - L) / width) ** 2)) + 1e-9;
-      a += weight * tone[1];
-      b += weight * tone[2];
-      total += weight;
-    }
+    const weights = (width: number) =>
+      shown.map((tone) => Math.exp(-(((tone[0] - L) / width) ** 2)));
+    const sum = (list: number[]) => list.reduce((all, v) => all + v, 0);
+    // Few places are as light as the edge of a sharp highlight. There the mean reaches farther, or
+    // the tone would jump each time one more place comes near it.
+    let width = Math.max(1e-3, (0.4 * Math.abs(end - middle)) / 4);
+    while (sum(weights(width)) < ENOUGH_PLACES && width < 1) width *= 1.1;
+    const shares = weights(width);
+    const total = sum(shares);
+    const a = sum(shares.map((v, i) => v * shown[i][1]));
+    const b = sum(shares.map((v, i) => v * shown[i][2]));
     const hex = toScreen([L, a / total, b / total]);
     return { step, hex, lightness: Math.round(L * 100), grayHex: oklabGray(hex) };
   });

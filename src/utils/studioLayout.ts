@@ -33,7 +33,7 @@ const GUTTER = 16;
 const GAP = 8;
 const HEADER = 44;
 const CARD = 379;
-const DOCK = { bar: 64, column: 68, columnHeight: 232 };
+const DOCK = { bar: 64, column: 68, columnHeight: 288 };
 /** Below this the ramp's tones get too thin to tap, so it takes a row of its own */
 const MIN_RAMP = 260;
 /** Least height kept for the sphere above an open popover */

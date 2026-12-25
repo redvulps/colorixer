@@ -21,6 +21,19 @@ tags:
 - assertVisible:
     id: 'studio-popover-base'
 - tapOn:
+    id: 'studio-dock-material'
+- assertVisible:
+    id: 'studio-popover-material'
+# Each material runs its own part of the shader
+- tapOn:
+    id: 'studio-material-metal'
+- assertVisible:
+    id: 'studio-path-tracer'
+- tapOn:
+    id: 'studio-material-glossy'
+- tapOn:
+    id: 'studio-material-satin'
+- tapOn:
     id: 'studio-dock-light'
 - assertVisible:
     id: 'studio-popover-light'

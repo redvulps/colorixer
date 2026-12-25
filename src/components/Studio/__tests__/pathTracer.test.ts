@@ -2,7 +2,7 @@ import type { ExpoWebGLRenderingContext } from 'expo-gl';
 
 import { PathTracer, type TracedScene } from '../pathTracer';
 
-import { DEFAULT_HIGHLIGHT, NEUTRAL_LOOK } from '@/src/utils/sphereScene';
+import { DEFAULT_HIGHLIGHT, MATERIALS, NEUTRAL_LOOK } from '@/src/utils/sphereScene';
 
 const SCENE: TracedScene = {
   base: '#e05a47',
@@ -12,6 +12,7 @@ const SCENE: TracedScene = {
   highlight: DEFAULT_HIGHLIGHT,
   lightSize: 0.65,
   ambient: 0.3,
+  material: MATERIALS.satin,
 };
 const BALL = { cx: 50, cy: 60, r: 30 };
 const LOOK = { ...NEUTRAL_LOOK, bw: false };
