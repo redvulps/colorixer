@@ -14,3 +14,5 @@ jest.mock('expo-haptics', () => ({
   notificationAsync: jest.fn(() => Promise.resolve()),
   NotificationFeedbackType: { Success: 'success' },
 }));
+// There is no GPU under Jest: the view renders, and never gets a drawing context by itself
+jest.mock('expo-gl', () => ({ GLView: require('react-native').View }));

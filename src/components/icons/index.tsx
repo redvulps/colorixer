@@ -132,6 +132,42 @@ export const PalettesIcon = (p: IconProps) => (
   </StrokeIcon>
 );
 
+type SwatchIconProps = IconProps & { fill: string };
+
+export const BaseColorIcon = ({ fill, ...p }: SwatchIconProps) => (
+  <StrokeIcon {...p}>
+    <Circle cx={12} cy={12} r={8.5} fill={fill} />
+  </StrokeIcon>
+);
+
+export const LightIcon = ({ fill, ...p }: SwatchIconProps) => (
+  <StrokeIcon {...p}>
+    <Path d="M19.6 12h2.2M17.37 17.37l1.56 1.56M12 19.6v2.2M6.63 17.37l-1.56 1.56M4.4 12H2.2M6.63 6.63L5.07 5.07M12 4.4V2.2M17.37 6.63l1.56-1.56" />
+    <Circle cx={12} cy={12} r={4.5} fill={fill} stroke="none" />
+  </StrokeIcon>
+);
+
+export const FloorIcon = ({ fill, ...p }: SwatchIconProps) => (
+  <StrokeIcon {...p}>
+    <Path d="M7.5 8h9l4.5 10H3z" fill={fill} />
+  </StrokeIcon>
+);
+
+export const TonesIcon = (p: IconProps) => (
+  <StrokeIcon {...p}>
+    <Path d="M4 7h8M18 7h2M4 17h2M12 17h8" />
+    <Circle cx={15} cy={7} r={2.6} />
+    <Circle cx={9} cy={17} r={2.6} />
+  </StrokeIcon>
+);
+
+export const InfoIcon = (p: IconProps) => (
+  <StrokeIcon {...p}>
+    <Circle cx={12} cy={12} r={8.5} />
+    <Path d="M12 11.5v4.5M12 8v.01" />
+  </StrokeIcon>
+);
+
 export const SaveIcon = (p: IconProps) => (
   <StrokeIcon {...p}>
     <Path d="M6 3h12v18l-6-4-6 4z" />

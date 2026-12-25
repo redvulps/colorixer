@@ -76,6 +76,10 @@ Prerequisites:
    yarn test:e2e --udid <device-serial>
    ```
 
+`studio.yaml` keeps the app data, so it can also run on your own device. The other flows start by clearing the app data, saved palettes included: run those on an emulator.
+
+Run the flows on a release build before you hand out an APK. R8 only runs in release builds, so a debug build, Jest and TypeScript never see what it breaks. `plugins/checkR8.gradle` also stops a release build when R8 removes a native member that is only looked up at run time.
+
 The flows are platform-agnostic. Android-only checks live in `.maestro/subflows/android-*` and run behind `when: platform: Android`. On macOS, run them against an iOS simulator with `yarn ios --configuration Release` and `yarn test:e2e --udid <simulator-udid>`.
 
 ## Usage

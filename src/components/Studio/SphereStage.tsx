@@ -1,0 +1,174 @@
+import { type ExpoWebGLRenderingContext, GLView } from 'expo-gl';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, PixelRatio, StyleSheet, View } from 'react-native';
+
+import { type Ball, PathTracer, type TracedScene } from './pathTracer';
+import { ShadingSphere } from './ShadingSphere';
+
+import { useReduceMotion } from '@/src/hooks/useReduceMotion';
+import { shadows } from '@/src/theme/tokens';
+import { oklabGray } from '@/src/utils/studio';
+
+/** Traced pixels per dp. The picture is soft, so more would only cost battery. */
+const TRACE_SCALE = 1.5;
+/** Share of the way the sphere covers each frame while it moves to a new place */
+const GLIDE = 0.22;
+const HANDLE = 28;
+/** Quiet time, in ms, after which a new window size gets a new drawing surface */
+const SETTLE = 200;
+
+interface SphereStageProps {
+  width: number;
+  height: number;
+  scene: TracedScene;
+  ball: Ball;
+  bw: boolean;
+  /** Marks where the light hits the sphere */
+  handle: boolean;
+}
+
+/** The sphere, its floor and its light, path traced on the GPU behind the Studio controls */
+export function SphereStage({ width, height, scene, ball, bw, handle }: SphereStageProps) {
+  const reduceMotion = useReduceMotion();
+  const [failed, setFailed] = useState(false);
+  const [contexts, setContexts] = useState(0);
+  const [surface, setSurface] = useState({ width, height });
+  const tracer = useRef<PathTracer | null>(null);
+  const request = useRef(0);
+  const shown = useRef(ball);
+  const target = useRef({ scene, ball, bw, reduceMotion });
+  const place = (at: Ball) => {
+    const { x, y } = target.current.scene.highlight;
+    return { x: at.cx + x * at.r - HANDLE / 2, y: at.cy + y * at.r - HANDLE / 2 };
+  };
+  const mark = useRef(new Animated.ValueXY(place(ball))).current;
+
+  const tick = useRef(() => {});
+  const schedule = () => {
+    if (!request.current) request.current = requestAnimationFrame(() => tick.current());
+  };
+  tick.current = () => {
+    request.current = 0;
+    const engine = tracer.current;
+    const { scene: next, ball: goal, bw: gray, reduceMotion: jump } = target.current;
+    const from = shown.current;
+    if (from !== goal) {
+      const left = Math.hypot(goal.cx - from.cx, goal.cy - from.cy, goal.r - from.r);
+      shown.current =
+        jump || !engine || left < 0.5
+          ? goal
+          : {
+              cx: from.cx + (goal.cx - from.cx) * GLIDE,
+              cy: from.cy + (goal.cy - from.cy) * GLIDE,
+              r: from.r + (goal.r - from.r) * GLIDE,
+            };
+      if (left > 0) engine?.restart();
+    }
+    mark.setValue(place(shown.current));
+    if (!engine) return;
+    engine.draw(next, shown.current, gray);
+    if (!engine.done || shown.current !== goal) schedule();
+  };
+
+  const sceneKey = JSON.stringify(scene);
+  useEffect(() => {
+    target.current = { ...target.current, scene };
+    tracer.current?.restart();
+    schedule();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the key stands for the scene
+  }, [sceneKey, contexts]);
+
+  useEffect(() => {
+    target.current = { ...target.current, ball, bw, reduceMotion };
+    schedule();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the numbers stand for the ball
+  }, [ball.cx, ball.cy, ball.r, bw, reduceMotion, contexts]);
+
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(request.current);
+      request.current = 0;
+      tracer.current = null;
+    },
+    [],
+  );
+
+  // Each surface costs a GPU context and a shader build, so a window being resized waits
+  useEffect(() => {
+    if (surface.width === width && surface.height === height) return;
+    const timer = setTimeout(() => {
+      tracer.current = null;
+      setSurface({ width, height });
+    }, SETTLE);
+    return () => clearTimeout(timer);
+  }, [width, height, surface]);
+
+  // Android makes a new context each time the view comes back to the screen
+  const onContextCreate = (gl: ExpoWebGLRenderingContext) => {
+    try {
+      const density = gl.drawingBufferWidth / surface.width;
+      tracer.current = new PathTracer(gl, density, Math.min(TRACE_SCALE, PixelRatio.get()));
+      setContexts((n) => n + 1);
+    } catch (error) {
+      if (__DEV__) console.warn('Path tracer unavailable', error);
+      setFailed(true);
+    }
+  };
+
+  const gray = (hex: string) => (bw ? oklabGray(hex) : hex);
+
+  return (
+    <View
+      style={[StyleSheet.absoluteFill, failed && { backgroundColor: gray(scene.floor) }]}
+      pointerEvents="none"
+    >
+      {failed ? (
+        <View style={[styles.still, { left: ball.cx - ball.r, top: ball.cy - ball.r }]}>
+          <ShadingSphere
+            tones={scene.tones.map(gray)}
+            size={2 * ball.r}
+            lightSize={scene.lightSize}
+            highlight={scene.highlight}
+          />
+        </View>
+      ) : (
+        <GLView
+          key={`${surface.width}x${surface.height}`}
+          testID="studio-path-tracer"
+          style={surface}
+          msaaSamples={0}
+          onContextCreate={onContextCreate}
+        />
+      )}
+      {handle && (
+        <Animated.View style={[styles.handle, { transform: mark.getTranslateTransform() }]}>
+          <View style={[styles.dot, { backgroundColor: gray(scene.light) }]} />
+        </Animated.View>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  still: {
+    position: 'absolute',
+  },
+  handle: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    width: HANDLE,
+    height: HANDLE,
+    borderRadius: HANDLE / 2,
+    borderWidth: 2.5,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadows.thumb,
+  },
+  dot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+  },
+});

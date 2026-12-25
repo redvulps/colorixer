@@ -148,6 +148,7 @@ describe('Tablet workspace controls', () => {
     await fireEvent(screen.getByTestId('swatch-#ff2600'), 'longPress');
     await fireEvent.press(screen.getByTestId('shade-this-color'));
     expect(screen.getByTestId('studio-screen')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByTestId('studio-dock-base'));
     expect(screen.getByTestId('studio-hex-input').props.value).toBe('#ff2600');
 
     await fireEvent.press(screen.getByTestId('studio-use-ramp'));

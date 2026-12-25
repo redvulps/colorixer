@@ -22,6 +22,15 @@ export const LIGHT_COLORS: Record<ShadingPreset, string> = {
   stylized: '#ffb27a',
 };
 
+/** Color of the light that comes from all around, away from the lamp */
+export const SKY_COLORS: Record<ShadingPreset, string> = {
+  warm: '#b9b4e0',
+  cool: '#dcc6b2',
+  overcast: '#c6ccd8',
+  night: '#8f8cd0',
+  stylized: '#b39ae6',
+};
+
 export type SceneLight = 'original' | 'sunset' | 'night' | 'morning' | 'overcast';
 
 export const SCENE_LIGHTS: readonly SceneLight[] = [

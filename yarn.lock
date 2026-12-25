@@ -5916,6 +5916,7 @@ __metadata:
     expo-constants: "npm:~58.0.16"
     expo-file-system: "npm:~58.0.13"
     expo-font: "npm:~58.0.12"
+    expo-gl: "npm:~58.0.4"
     expo-haptics: "npm:~58.0.8"
     expo-image-manipulator: "npm:~58.0.16"
     expo-image-picker: "npm:~58.0.10"
@@ -7217,6 +7218,29 @@ __metadata:
     react: "*"
     react-native: "*"
   checksum: 10c0/72c21fc92846b9ea4404c89dd7e62e7d40f63290e0100e65123770cb122b7d9ae70078cbcc7a01056028a16fffdeb57bd05429786ea447e683a3fb696a57ca61
+  languageName: node
+  linkType: hard
+
+"expo-gl@npm:~58.0.4":
+  version: 58.0.4
+  resolution: "expo-gl@npm:58.0.4"
+  dependencies:
+    invariant: "npm:^2.2.4"
+  peerDependencies:
+    expo: "*"
+    react: "*"
+    react-dom: "*"
+    react-native: "*"
+    react-native-reanimated: "*"
+    react-native-web: "*"
+  peerDependenciesMeta:
+    react-dom:
+      optional: true
+    react-native-reanimated:
+      optional: true
+    react-native-web:
+      optional: true
+  checksum: 10c0/4878e5076e76ce9b584d604fc80e820a7cfdb8b46eada35094c7158c0a448878b441f8e53894012567eb7c7b16bc73d27612f39801be241620820638a7383e73
   languageName: node
   linkType: hard
 
