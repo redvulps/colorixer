@@ -101,8 +101,10 @@ describe('light on the sphere against Blender Cycles', () => {
     const theirs = light.facets.map((facet) => cycles(facet.place));
     theirs.push(cycles(clampHighlight(scene.highlight)));
     const expected = tonesOf(theirs, look);
+    // Few places are light on wax that the smallest lamp lights from behind, so those tones wander
+    const limit = name === 'deepWax' ? 2.5 : 1.7;
     sphereTones(light, scene).forEach((tone, i) =>
-      expect(chroma.deltaE(tone.hex, expected[i].hex)).toBeLessThan(1.7),
+      expect(chroma.deltaE(tone.hex, expected[i].hex)).toBeLessThan(limit),
     );
 
     const errors = light.facets
@@ -112,9 +114,10 @@ describe('light on the sphere against Blender Cycles', () => {
       .sort((a, b) => a - b);
     // A cell on the edge of a sharp reflection holds both sides of it, and a facet only one
     const sharp = scene.material.gloss > 0.6;
+    const usually = scene.material.inside ? 0.8 : 0.5;
     const mean = errors.reduce((sum, e) => sum + e, 0) / errors.length;
-    expect(mean).toBeLessThan(sharp ? 1.1 : 0.5);
-    expect(errors[Math.floor(errors.length * 0.95)]).toBeLessThan(sharp ? 4 : 1.2);
+    expect(mean).toBeLessThan(sharp ? 1.1 : usually);
+    expect(errors[Math.floor(errors.length * 0.95)]).toBeLessThan(sharp ? 4 : 2 * usually);
   });
 });
 
@@ -183,6 +186,7 @@ describe('the 9 tones', () => {
   it.each([
     ['glossy', { metal: false, gloss: 0.88 }],
     ['the most polished metal', { metal: true, gloss: 1 }],
+    ['marble', MATERIALS.marble],
   ])('change little by little on %s while the light turns', (_, material: Material) => {
     let before: string[] | undefined;
     for (let x = -0.5; x <= 0.5; x += 0.02) {
@@ -238,6 +242,21 @@ describe('materials', () => {
     expect(glossy[0]).toBeGreaterThan(matte[0] + 5);
     expect(Math.abs(glossy[6] - matte[6])).toBeLessThan(3);
     expect(metal[0] - metal[8]).toBeGreaterThan(glossy[0] - glossy[8] + 5);
+  });
+
+  it('let light through to the shadows, more the deeper it goes', () => {
+    const shadow = (depth: number) =>
+      tones({ ...MATERIALS.wax, inside: { kind: 'wax', depth } }).at(-1)!;
+    const [satin, shallow, deep] = [tones(MATERIALS.satin).at(-1)!, shadow(0), shadow(1)];
+    // Light that barely goes in leaves the sphere as paint does
+    expect(Math.abs(shallow.lightness - satin.lightness)).toBeLessThan(3);
+    expect(deep.lightness).toBeGreaterThan(shallow.lightness + 5);
+  });
+
+  it('give skin redder shadows than paint, because red light goes farther', () => {
+    const gray = { base: '#a0a0a0', light: '#ffffff', sky: '#ffffff', floor: '#808080' };
+    const redness = (material: Material) => chroma(tones(material, gray)[7].hex).oklab()[1];
+    expect(redness(MATERIALS.skin)).toBeGreaterThan(redness(MATERIALS.satin) + 0.003);
   });
 
   it('tint what metal mirrors, but not what the coat of paint mirrors', () => {

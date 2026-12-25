@@ -22,6 +22,7 @@ const usual = {
   material: { metal: false, gloss: 0.55 },
 };
 const white = { base: '#ffffff', light: '#ffffff', sky: '#ffffff', floor: '#ffffff' };
+const inside = (kind, gloss, depth) => ({ metal: false, gloss, inside: { kind, depth } });
 const night = { base: '#f2c14e', light: '#829eff', sky: '#8f8cd0', floor: '#4ca56a' };
 
 /** Settings that push each part of the light on its own */
@@ -52,6 +53,20 @@ const SCENES = {
     material: { metal: true, gloss: 1 },
   },
   roughMetal: { ...usual, ...night, material: { metal: true, gloss: 0.1 } },
+  skin: { ...usual, base: '#c79a85', material: inside('skin', 0.5, 0.24) },
+  wax: { ...usual, material: inside('wax', 0.6, 0.8) },
+  marble: { ...usual, base: '#e9e4da', material: inside('marble', 0.85, 0.5) },
+  deepWax: {
+    ...usual,
+    ...night,
+    highlight: { x: 0.7, y: -0.45 },
+    lightSize: 0,
+    material: inside('wax', 0.6, 1),
+  },
+  // In colors darker than #3d Blender keeps more light at each turn than its own formula says
+  darkSkin: { ...usual, base: '#6b4a3d', floor: '#4b86d4', material: inside('skin', 0, 1) },
+  thinSkin: { ...usual, base: '#c79a85', material: inside('skin', 0.5, 0) },
+  whiteMarble: { ...usual, ...white, ambient: 0.3, material: inside('marble', 0.85, 1) },
 };
 
 /** The same scene in the numbers that Blender needs. `app` is the module sphereScene.ts. */
@@ -73,6 +88,7 @@ function jobOf(app, name) {
     roughness: app.roughnessOf(scene.material),
     metal: scene.material.metal,
     ior: SCENE.ior,
+    steps: app.stepsOf(scene.material),
   };
 }
 

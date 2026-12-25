@@ -24,15 +24,27 @@ tags:
     id: 'studio-dock-material'
 - assertVisible:
     id: 'studio-popover-material'
-# Each material runs its own part of the shader
+# Each material runs its own part of the shader. A tap also brings the next tiles into view.
+- tapOn:
+    id: 'studio-material-glossy'
 - tapOn:
     id: 'studio-material-metal'
 - assertVisible:
     id: 'studio-path-tracer'
+- assertNotVisible:
+    id: 'studio-depth'
 - tapOn:
-    id: 'studio-material-glossy'
+    id: 'studio-material-skin'
+- assertVisible:
+    id: 'studio-depth'
+- assertVisible:
+    id: 'studio-path-tracer'
 - tapOn:
-    id: 'studio-material-satin'
+    id: 'studio-material-wax'
+- tapOn:
+    id: 'studio-material-marble'
+- assertVisible:
+    id: 'studio-path-tracer'
 - tapOn:
     id: 'studio-dock-light'
 - assertVisible:

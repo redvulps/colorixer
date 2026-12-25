@@ -1,5 +1,6 @@
 import chroma from 'chroma-js';
 
+import { INSIDE } from './insideTable';
 import { oklabGray, type ShadingTone } from './studio';
 
 export type Vec3 = [number, number, number];
@@ -26,6 +27,10 @@ export const SCENE = {
   bounces: 24,
   /** Luminance up to which the screen shows the light as it is. Above, it nears white slowly. */
   knee: 0.6,
+  /** How far red light goes inside at full depth before it turns, in radii */
+  deepest: 0.5,
+  /** Turns that light takes inside one by one. A single jump stands for all the others. */
+  turns: 2,
   /** Share of the chroma over which vivid colors ease into the brightest the screen can show */
   ease: 0.2,
 } as const;
@@ -36,18 +41,31 @@ export interface Material {
   metal: boolean;
   /** 0 spreads the mirrored light all around, 1 is close to a mirror */
   gloss: number;
+  /** Light goes into these and comes out somewhere else. Paint and metal stop it at the surface. */
+  inside?: { kind: keyof typeof REACH; /** 0..1 */ depth: number };
 }
+
+/** How far red, green and blue light go inside, as shares of the farthest (Jensen et al. 2001) */
+const REACH = {
+  skin: [1, 0.37, 0.19],
+  wax: [1, 0.6, 0.35],
+  marble: [1, 0.65, 0.46],
+} as const;
 
 export const MATERIALS = {
   matte: { metal: false, gloss: 0 },
   satin: { metal: false, gloss: 0.55 },
   glossy: { metal: false, gloss: 0.88 },
   metal: { metal: true, gloss: 0.7 },
+  skin: { metal: false, gloss: 0.5, inside: { kind: 'skin', depth: 0.24 } },
+  wax: { metal: false, gloss: 0.6, inside: { kind: 'wax', depth: 0.8 } },
+  marble: { metal: false, gloss: 0.85, inside: { kind: 'marble', depth: 0.5 } },
 } as const satisfies Record<string, Material>;
 export type MaterialName = keyof typeof MATERIALS;
 
-/** The material that a paint or metal with this gloss goes by */
-export function materialName({ metal, gloss }: Material): MaterialName {
+/** The material that a sphere with these settings goes by */
+export function materialName({ metal, gloss, inside }: Material): MaterialName {
+  if (inside) return inside.kind;
   if (metal) return 'metal';
   if (gloss < 0.28) return 'matte';
   return gloss < 0.72 ? 'satin' : 'glossy';
@@ -151,6 +169,54 @@ export function linearRgb(hex: string): Vec3 {
 
 /** Roughness as Blender counts it. A perfect mirror would leave nothing to spread. */
 export const roughnessOf = ({ gloss }: Material) => Math.max(0.05, 1 - gloss);
+/** Mean distance that light of each color goes inside between two turns, in radii */
+export const stepsOf = ({ inside }: Material) =>
+  inside &&
+  (REACH[inside.kind].map((v) => v * SCENE.deepest * Math.max(0.01, inside.depth)) as Vec3);
+
+/** What happens to red, green and blue light under the surface */
+export interface Inside {
+  /** Mean distance between two turns, in radii */
+  steps: Vec3;
+  /** Share of the light that each turn leaves */
+  kept: Vec3;
+  /** Radius where light that wanders outward would run out, a bit outside the sphere */
+  edge: Vec3;
+  /** How many times light fades by e on its way over that radius */
+  fade: Vec3;
+}
+
+/**
+ * Share of the light that each turn inside must leave for a flat wall to show this color:
+ * color = (1 - s)(1 - 0.139s) / (1 + 1.17s), solved for s, and s * s is what a turn takes (van de
+ * Hulst 1980)
+ */
+export function keptPerTurn(color: number): number {
+  const half = 1.139 + 1.17 * color;
+  return 1 - ((half - Math.sqrt(half * half - 0.556 * (1 - color))) / 0.278) ** 2;
+}
+
+/** What the path tracer needs to follow light inside, or nothing if the material keeps it out */
+export function insideOf(material: Material, base: Vec3): Inside | undefined {
+  const steps = stepsOf(material);
+  if (!steps) return undefined;
+  const kept = base.map(keptPerTurn) as Vec3;
+  const edge = steps.map((step) => 1 + 0.7104 * step) as Vec3;
+  const fade = kept.map((share, k) => {
+    // rate / atanh(rate) = share tells how fast light fades that has lost its direction (Case and
+    // Zweifel 1967)
+    let low = 0;
+    let high = 1;
+    for (let i = 0; i < 24; i++) {
+      const middle = (low + high) / 2;
+      if (middle > share * Math.atanh(middle)) low = middle;
+      else high = middle;
+    }
+    return Math.max(0.02, (low * edge[k]) / steps[k]);
+  }) as Vec3;
+  return { steps, kept, edge, fade };
+}
+
 const smithRoot = (alpha2: number, c: number) => Math.sqrt(alpha2 + (1 - alpha2) * c * c);
 /** Share of the light a smooth facet of the coat mirrors, by the cosine of the angle to it */
 export function fresnel(c: number): number {
@@ -240,6 +306,90 @@ export function amongFacets(base: number, mean: number): number {
   return (tint * mean) / (1 - tint * (1 - mean));
 }
 
+/** Place of a value in a rising list: the entry below it, and how far it is on the way to the next */
+function between(list: readonly number[], value: number): [number, number] {
+  let i = 0;
+  while (i < list.length - 2 && value > list[i + 1]) i++;
+  return [i, Math.min(1, Math.max(0, (value - list[i]) / (list[i + 1] - list[i])))];
+}
+
+/** Rings around a facet times the waves around each: the light that `INSIDE` counts one by one */
+const NEARBY = INSIDE.angles.length * INSIDE.waves;
+const COLORS = INSIDE.colors.length;
+/** Points around a ring that tell its waves apart */
+const AROUND = 2 * INSIDE.waves;
+const POINTS = Array.from({ length: AROUND }, (_, i) => {
+  const angle = (2 * Math.PI * (i + 0.5)) / AROUND;
+  const waves = Array.from(
+    { length: INSIDE.waves },
+    (_wave, w) => ((w > 0 ? 2 : 1) * Math.cos(w * angle)) / AROUND,
+  );
+  return { x: Math.cos(angle), y: Math.sin(angle), waves };
+});
+/** Views from the side to straight ahead, by their cosine */
+const VIEWS = [0.2, 0.36, 0.52, 0.68, 0.84, 1];
+const FACETS = 32;
+
+/** Where the light that leaves a facet toward a viewer went in, for a material that lets it in */
+interface Ways {
+  /** By view, red, green or blue, step of the base color, ring and wave */
+  shares: Float64Array;
+  /** All the light a white sky gets back, by red, green or blue and step of the base color */
+  all: Float64Array;
+  /** The same, times the cosine of the angle between the way in and the way out */
+  near: Float64Array;
+}
+
+function waysInto(material: Material): Ways | undefined {
+  const steps = stepsOf(material);
+  if (!steps) return undefined;
+  const alpha2 = roughnessOf(material) ** 4;
+  const shares = new Float64Array(VIEWS.length * 3 * COLORS * NEARBY);
+  const all = new Float64Array(3 * COLORS);
+  const near = new Float64Array(3 * COLORS);
+  const over = VIEWS.reduce((sum, nv) => sum + nv, 0);
+  const size = COLORS * NEARBY;
+  // First the shares for these steps, by red, green or blue, tilt, color, ring and wave
+  const row = INSIDE.tilts.length * size;
+  const known = steps.map((step) => {
+    const [at, longer] = between(INSIDE.steps, step);
+    return Float64Array.from({ length: row }, (_, n) => {
+      const share = INSIDE.shares[at * row + n];
+      return share + (INSIDE.shares[(at + 1) * row + n] - share) * longer;
+    });
+  });
+  VIEWS.forEach((nv, view) => {
+    for (let i = 0; i < FACETS; i++) {
+      // The rough surface bends light at one of its facets, so it sets off in many directions
+      const v: Vec3 = [Math.sqrt(1 - nv * nv), 0, nv];
+      const { m, vh } = offFacet(v, alpha2, ...spiral(i, FACETS));
+      const bent = vh / SCENE.ior - Math.sqrt(1 - (1 - vh * vh) / SCENE.ior ** 2);
+      const d = along([m[0] * bent, m[1] * bent, m[2] * bent], v, -1 / SCENE.ior);
+      if (d[2] >= 0) continue;
+      const flat = Math.hypot(d[0], d[1]);
+      const front = flat > 0 ? d[0] / flat : 1;
+      const turn = Math.acos(Math.max(-1, Math.min(1, front)));
+      const [tilt, further] = between(INSIDE.tilts, Math.atan2(flat, -d[2]));
+      const waves = Array.from({ length: INSIDE.waves }, (_, w) => Math.cos(w * turn) / FACETS);
+      known.forEach((table, k) => {
+        const from = tilt * size;
+        const to = (view * 3 + k) * size;
+        for (let n = 0; n < size; n++) {
+          const share = table[from + n] + (table[from + size + n] - table[from + n]) * further;
+          shares[to + n] += share * waves[n % INSIDE.waves];
+        }
+      });
+    }
+    for (let n = 0; n < 3 * size; n += INSIDE.waves) {
+      const share = (shares[view * 3 * size + n] * nv) / over;
+      const color = Math.floor(n / NEARBY);
+      all[color] += share;
+      near[color] += share * Math.cos(INSIDE.angles[(n % NEARBY) / INSIDE.waves]);
+    }
+  });
+  return { shares, all, near };
+}
+
 const LAMP_ROWS = 6;
 const LAMP_COLUMNS = 4;
 const PAINT_RAYS = 48;
@@ -247,6 +397,9 @@ const PAINT_RAYS = 48;
 const COAT_RAYS = 12;
 /** Points on the sphere, across and down */
 const GRID = 24;
+/** Steps of the table of the light on the sphere, from top to bottom and around */
+const TALL = 14;
+const WIDE = 28;
 /** Table of the light on the floor: steps away from the sphere and around it */
 const RINGS = 28;
 const TURNS = 18;
@@ -256,6 +409,20 @@ const FARTHEST = 40;
 interface Arriving {
   lamp: number;
   sky: number;
+}
+
+const PARTS = 7;
+/** Light around a facet whose material lets it in */
+interface Around {
+  ways: Ways;
+  nv: number;
+  /** Share that the coat lets by */
+  under: number;
+  /**
+   * For each ring and wave: lamp and sky, then the same off the floor and off sphere then floor,
+   * and at the end off the floor around a sphere that glows evenly
+   */
+  light: Float64Array;
 }
 
 /** What one visible point of the sphere sends to the camera, before any color */
@@ -273,6 +440,7 @@ interface Facet {
   /** Light that a single bounce loses between the facets of metal, as a share of the light sent */
   lost: number;
   mean: number;
+  around?: Around;
 }
 
 /** Share of a disc of radius 1 that lies below the height t */
@@ -323,7 +491,7 @@ function lampRays(p: Vec3, lamp: Vec3, points: LampPoint[], radius: number): [Ve
 /** Light on the floor around the sphere, as a function of the place */
 function floorTable(lamp: Vec3, points: LampPoint[], radius: number, bounced: number) {
   const turn = Math.atan2(lamp[2], lamp[0]);
-  const table: { lamp: number; sky: number; byLamp: number; bySky: number }[] = [];
+  const table: { lamp: number; sky: number; byLamp: number; bySky: number; glow: number }[] = [];
   for (let ring = 0; ring <= RINGS; ring++) {
     const away = FARTHEST * (ring / RINGS) ** 3;
     // Share of the view of the floor that the sphere fills
@@ -331,7 +499,7 @@ function floorTable(lamp: Vec3, points: LampPoint[], radius: number, bounced: nu
     for (let k = 0; k <= TURNS; k++) {
       const angle = turn + (Math.PI * k) / TURNS;
       const p: Vec3 = [away * Math.cos(angle), -1, away * Math.sin(angle)];
-      const cell = { lamp: 0, sky: 1 - filled, byLamp: 0, bySky: 0 };
+      const cell = { lamp: 0, sky: 1 - filled, byLamp: 0, bySky: 0, glow: filled * bounced };
       for (const [l, strength] of lampRays(p, lamp, points, radius)) {
         const b = dot(p, l);
         const shadowed = b < 0 && b * b > dot(p, p) - 1;
@@ -369,7 +537,7 @@ function floorTable(lamp: Vec3, points: LampPoint[], radius: number, bounced: nu
     const [r0, k0] = [Math.floor(ring), Math.floor(k)];
     const [fr, fk] = [ring - r0, k - k0];
     const at = r0 * (TURNS + 1) + k0;
-    const blend = (part: 'lamp' | 'sky' | 'byLamp' | 'bySky') =>
+    const blend = (part: 'lamp' | 'sky' | 'byLamp' | 'bySky' | 'glow') =>
       (table[at][part] * (1 - fk) + table[at + 1][part] * fk) * (1 - fr) +
       (table[at + TURNS + 1][part] * (1 - fk) + table[at + TURNS + 2][part] * fk) * fr;
     return {
@@ -377,6 +545,7 @@ function floorTable(lamp: Vec3, points: LampPoint[], radius: number, bounced: nu
       sky: blend('sky'),
       byLamp: blend('byLamp'),
       bySky: blend('bySky'),
+      glow: blend('glow'),
     };
   };
 }
@@ -403,14 +572,80 @@ export function sphereLight(highlight: Highlight, size: number, material: Materi
   /** Brightness of the lamp itself, where 1 is the light it gives the center of the scene */
   const glow = (SCENE.lampDistance ** 2 + radius ** 2) / radius ** 2;
 
+  const offFloor = (n: Vec3, turn: number) => {
+    const sides = basis(n);
+    const sum = [0, 0, 0, 0, 0];
+    for (let i = 0; i < PAINT_RAYS; i++) {
+      const [x, y] = spiral(i, PAINT_RAYS, turn);
+      const d = turned(sides, n, x, y, Math.sqrt(1 - x * x - y * y));
+      if (d[1] > -1e-3) continue;
+      const far = -(n[1] + 1) / d[1];
+      const there = floorAt(n[0] + d[0] * far, n[2] + d[2] * far);
+      sum[0] += there.lamp / PAINT_RAYS;
+      sum[1] += there.sky / PAINT_RAYS;
+      sum[2] += there.byLamp / PAINT_RAYS;
+      sum[3] += there.bySky / PAINT_RAYS;
+      sum[4] += there.glow / PAINT_RAYS;
+    }
+    return sum;
+  };
+
+  /** Light that arrives all over the sphere, for materials that let it in */
+  const ways = waysInto(material);
+  const arriving = new Float64Array(ways ? (TALL + 1) * WIDE * PARTS : 0);
+  for (let i = 0; i < arriving.length / PARTS; i++) {
+    const down = (Math.PI * Math.floor(i / WIDE)) / TALL;
+    const angle = (2 * Math.PI * (i % WIDE)) / WIDE;
+    const flat = Math.sin(down);
+    const n: Vec3 = [flat * Math.cos(angle), Math.cos(down), flat * Math.sin(angle)];
+    let direct = 0;
+    for (const [l, strength] of lampRays(n, lamp, points, radius)) {
+      direct += strength * Math.max(0, dot(n, l));
+    }
+    arriving.set([direct, 0.5 + 0.5 * n[1], ...offFloor(n, i)], i * PARTS);
+  }
+  const aroundAt = (n: Vec3, v: Vec3, nv: number, under: number): Around | undefined => {
+    if (!ways) return undefined;
+    const light = new Float64Array(NEARBY * PARTS);
+    const flat = Math.sqrt(1 - nv * nv);
+    const front: Vec3 = flat > 1e-3 ? normalize(along(v, n, -nv)) : basis(n)[0];
+    const sides: [Vec3, Vec3] = [front, cross(n, front)];
+    INSIDE.angles.forEach((away, ring) => {
+      const [r, up] = [Math.sin(away), Math.cos(away)];
+      for (const { x, y, waves } of POINTS) {
+        const q = turned(sides, n, x * r, y * r, up);
+        const row = (Math.acos(Math.max(-1, Math.min(1, q[1]))) / Math.PI) * TALL;
+        const column = (Math.atan2(q[2], q[0]) / (2 * Math.PI) + 1) * WIDE;
+        const r0 = Math.min(TALL - 1, Math.floor(row));
+        const c0 = Math.floor(column);
+        const [fr, fc] = [row - r0, column - c0];
+        const a = (r0 * WIDE + (c0 % WIDE)) * PARTS;
+        const b = (r0 * WIDE + ((c0 + 1) % WIDE)) * PARTS;
+        const below = WIDE * PARTS;
+        for (let part = 0; part < PARTS; part++) {
+          const here =
+            (arriving[a + part] * (1 - fc) + arriving[b + part] * fc) * (1 - fr) +
+            (arriving[a + below + part] * (1 - fc) + arriving[b + below + part] * fc) * fr;
+          let at = ring * INSIDE.waves * PARTS + part;
+          for (const wave of waves) {
+            light[at] += here * wave;
+            at += PARTS;
+          }
+        }
+      }
+    });
+    return { ways, nv, under, light };
+  };
+
   const facetAt = (place: Highlight, turn: number): Facet => {
     const { n, d: look } = seenAt(place);
     const v = along([0, 0, 0], look, -1);
     const nv = Math.max(1e-4, dot(n, v));
     const rv = smithRoot(alpha2, nv);
     const mirrored = mirroredAt(surface, nv);
-    const under = metal ? 0 : 1 - mirrored;
+    const under = metal || ways ? 0 : 1 - mirrored;
     const facet: Facet = {
+      around: aroundAt(n, v, nv, 1 - mirrored),
       paint: { lamp: 0, sky: under * (0.5 + 0.5 * n[1]) },
       floor: { lamp: 0, sky: 0 },
       again: { lamp: 0, sky: 0 },
@@ -444,17 +679,10 @@ export function sphereLight(highlight: Highlight, size: number, material: Materi
       facet.coat.lamp += (white * sent * aimed) / (aimed + found);
     }
     const sides = basis(n);
-    for (let i = 0; i < (metal ? 0 : PAINT_RAYS); i++) {
-      const [x, y] = spiral(i, PAINT_RAYS, turn);
-      const d = turned(sides, n, x, y, Math.sqrt(1 - x * x - y * y));
-      if (d[1] > -1e-3) continue;
-      const far = -(n[1] + 1) / d[1];
-      const there = floorAt(n[0] + d[0] * far, n[2] + d[2] * far);
-      const share = under / PAINT_RAYS;
-      facet.floor.lamp += share * there.lamp;
-      facet.floor.sky += share * there.sky;
-      facet.again.lamp += share * there.byLamp;
-      facet.again.sky += share * there.bySky;
+    if (under > 0) {
+      const [byLamp, bySky, againLamp, againSky] = offFloor(n, turn).map((v) => v * under);
+      facet.floor = { lamp: byLamp, sky: bySky };
+      facet.again = { lamp: againLamp, sky: againSky };
     }
     const seen: Vec3 = [dot(v, sides[0]), dot(v, sides[1]), nv];
     for (let i = 0; i < rays; i++) {
@@ -522,15 +750,46 @@ export function sceneLights({ base, light, sky, floor, ambient }: SceneColors): 
   };
 }
 
+/** Light that comes out of a facet after it went in somewhere around it */
+function fromInside({ ways, nv, under, light }: Around, { base, lamp, sky, floor }: Lights) {
+  const [view, nearer] = between(VIEWS, nv);
+  return base.map((color, k) => {
+    const [step, more] = between(INSIDE.colors, color);
+    const mix = (list: Float64Array) =>
+      list[k * COLORS + step] * (1 - more) + list[k * COLORS + step + 1] * more;
+    const near = mix(ways.near);
+    const spread = mix(ways.all) - near;
+    const tint = [lamp[k], sky[k], lamp[k] * floor[k], sky[k] * floor[k]];
+    // The deeper the light goes, the more evenly the whole sphere lights the floor. Over all of the
+    // sphere the lamp gives a quarter of its full light, and the sky half.
+    tint.push(tint[2] * near, tint[3] * near, (tint[2] / 4 + tint[3] / 2) * spread);
+    const at = ((view * 3 + k) * COLORS + step) * NEARBY;
+    const next = at + 3 * COLORS * NEARBY;
+    const { shares } = ways;
+    let sum = 0;
+    for (let n = 0, i = 0; n < NEARBY; n++) {
+      const share =
+        (shares[at + n] * (1 - more) + shares[at + NEARBY + n] * more) * (1 - nearer) +
+        (shares[next + n] * (1 - more) + shares[next + NEARBY + n] * more) * nearer;
+      let arrives = 0;
+      for (let part = 0; part < PARTS; part++, i++) arrives += light[i] * tint[part];
+      sum += share * arrives;
+    }
+    return sum * under;
+  });
+}
+
 /** Linear light a facet sends to the camera */
-export function lightOf(facet: Facet, { base, lamp, sky, floor }: Lights): Vec3 {
+export function lightOf(facet: Facet, lights: Lights): Vec3 {
+  const { base, lamp, sky, floor } = lights;
+  const inside = facet.around ? fromInside(facet.around, lights) : [0, 0, 0];
   return [0, 1, 2].map((k) => {
     const from = (part: Arriving) => lamp[k] * part.lamp + sky[k] * part.sky;
     const first =
       base[k] * (from(facet.paint) + floor[k] * (from(facet.floor) + base[k] * from(facet.again))) +
       from(facet.coat) +
       floor[k] * from(facet.coatFloor);
-    return first * (1 + facet.lost * amongFacets(base[k], facet.mean));
+    return first * (1 + facet.lost * amongFacets(base[k], facet.mean)) + inside[k];
   }) as Vec3;
 }
 

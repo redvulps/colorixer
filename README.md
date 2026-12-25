@@ -150,23 +150,29 @@ The sphere in the Studio is path traced on the GPU (`src/components/Studio/pathT
 
 - **Paint** (Matte, Satin, Glossy) is a matte color under a clear coat: Lambert under GGX with an index of refraction of 1.5. Each tiny facet of the coat mirrors light by its own angle, and the paint gets what the coat as a whole lets by. This is how the Principled material of Blender layers the two.
 - **Metal** has no paint. Its facets mirror the lamp, the sky and the floor, tinted with the base color. The light that a rough metal bounces from facet to facet is added back (Kulla and Conty, 2017; Turquin, 2019).
-- **Gloss** is 1 minus the roughness in Blender: 0% for Matte, 55% for Satin, 88% for Glossy and 70% for Metal.
+- **Skin, Wax and Marble** let light in under the coat. It turns inside until it comes out at another place: red light farthest, by the shares that Jensen et al. (2001) measured. The path tracer follows the first two turns one by one, and a single jump stands for the rest: the Poisson integral of the sphere, corrected for the light that fades on the way. How much light each turn leaves follows from the base color (van de Hulst, 1980).
+- **Depth** is how far red light goes before it turns, up to half the radius of the sphere: 24% for Skin, 80% for Wax and 50% for Marble.
+- **Gloss** is 1 minus the roughness in Blender: 0% for Matte, 55% for Satin, 88% for Glossy, 70% for Metal, 50% for Skin, 60% for Wax and 85% for Marble.
 - **Exposure**: paint that faces the lamp gets 1.6 times the light at which it shows its own color, so the base color sits in the middle of the ramp.
 - **Screen**: luminance is shown as it is up to 0.6 and nears white slowly above that. Colors too vivid for the screen keep their OKLab lightness and hue and lose chroma. Colors close to that limit give up as much as 5% of their chroma, so no edge shows on the sphere where the limit starts.
-- **The 9 tones** come from the same light, followed to about 400 points of the sphere with fixed rays, so the same settings always give the same palette. Rays go only to the part of the lamp above the floor.
+- **The 9 tones** come from the same light, followed to about 400 points of the sphere with fixed rays, so the same settings always give the same palette. Rays go only to the part of the lamp above the floor. A tablet cannot follow light inside again for each color, so `src/utils/insideTable.ts` holds where it comes out, from 200 000 walks to the end for each case (`yarn reference:inside`).
 - **Hue shift and Contrast** change the finished picture and the tones alike. At 0% and 50% they do nothing, and what you see is the simulation.
 
-Both are checked against [Blender Cycles](https://www.cycles-renderer.org), on sixteen scenes, six of them for the materials, rendered with its own Principled material and no fitted factor (`scripts/reference`). The numbers are ΔE2000 on screen colors, where 1 is about the smallest difference an eye notices:
+Both are checked against [Blender Cycles](https://www.cycles-renderer.org), on 23 scenes, 13 of them for the materials, rendered with its own Principled material and no fitted factor (`scripts/reference`). The numbers are ΔE2000 on screen colors, where 1 is about the smallest difference an eye notices:
 
 |                             | Command                | Must stay under                           |
 | --------------------------- | ---------------------- | ----------------------------------------- |
 | Shader                      | `yarn reference:check` | 1 for 95% of the picture, in every scene  |
-| The 9 tones                 | `yarn test:ci`         | 1.7 for each tone, in every scene         |
-| Light behind them, by point | `yarn test:ci`         | 0.5 on average, 1.2 for 95% of the points |
+| The 9 tones                 | `yarn test:ci`         | 1.7 for each tone, in every scene but one |
+| Light behind them, by point | `yarn test:ci`         | 0.5 on average, 1 for 95% of the points   |
 
-Above a gloss of 60% the last row is 1.1 and 4: Blender's picture is compared in cells of 8 pixels, and a cell on the edge of a sharp reflection holds both sides of it.
+The one is the deepest wax, with the smallest lamp behind it: its light tones differ by up to 2.5. For Skin, Wax and Marble the last row is 0.8 and 1.6.
 
-`reference:check` draws the scenes with the app's own shader in a headless Chromium. After a change to the scene, `yarn reference:render` renders the reference again; it needs Blender 5.
+Above a gloss of 60% it is 1.1 and 4: Blender's picture is compared in cells of 8 pixels, and a cell on the edge of a sharp reflection holds both sides of it.
+
+`reference:check` draws the scenes with the app's own shader in a headless Chromium. After a change to the scene, `yarn reference:render` renders what changed again; it needs Blender 5.
+
+In base colors darker than about `#3d` in a channel, Blender keeps more light inside than its own formula says, to avoid bright dots. The app follows the formula, so very dark skin differs from Blender there. With the same limit both agree.
 
 The simulation works in linear sRGB, not with full light spectra, so paints that react to a narrow band of a colored lamp can look different in life.
 

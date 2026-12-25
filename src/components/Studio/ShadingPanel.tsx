@@ -50,6 +50,16 @@ const POPOVER = 256;
 /** Height of the hint under the sphere, with room to spare */
 const HINT = 44;
 
+/** The value once it stands still */
+function useSettled<T>(value: T): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), SETTLE);
+    return () => clearTimeout(timer);
+  }, [value]);
+  return settled;
+}
+
 interface ShadingPanelProps {
   /** Size of the Studio area, or null until it is measured */
   size: { width: number; height: number } | null;
@@ -93,20 +103,25 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
   const selectedPreset = customLight ? 'custom' : preset;
   const source = { kind: 'shading', preset: selectedPreset } as const;
 
+  const sceneColors = useMemo(
+    () => ({ base: activeBase, light, sky, floor, ambient }),
+    [activeBase, light, sky, floor, ambient],
+  );
+
   // Following the light takes many frames of a tablet, so the palette waits until the light stops
-  const [settled, setSettled] = useState({ highlight, lightSize, material });
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled({ highlight, lightSize, material }), SETTLE);
-    return () => clearTimeout(timer);
-  }, [highlight, lightSize, material]);
+  const settled = useSettled(
+    useMemo(() => ({ highlight, lightSize, material }), [highlight, lightSize, material]),
+  );
+  const settledColors = useSettled(sceneColors);
   const lit = useMemo(
     () => sphereLight(settled.highlight, settled.lightSize, settled.material),
     [settled],
   );
+  // Where light goes in, a new color takes a few frames too
+  const toneColors = settled.material.inside ? settledColors : sceneColors;
   const tones = useMemo(
-    () =>
-      sphereTones(lit, { base: activeBase, light, sky, floor, ambient }, { hueShift, contrast }),
-    [lit, activeBase, light, sky, floor, ambient, hueShift, contrast],
+    () => sphereTones(lit, toneColors, { hueShift, contrast }),
+    [lit, toneColors, hueShift, contrast],
   );
   const muddy = useMemo(() => generateMuddyRamp(activeBase, contrast), [activeBase, contrast]);
   const swatches = useMemo(() => pickPaletteSwatches(colors), [colors]);
@@ -210,16 +225,7 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
         <SphereStage
           width={width}
           height={height}
-          scene={{
-            base: activeBase,
-            light,
-            sky,
-            floor,
-            highlight,
-            lightSize,
-            ambient,
-            material,
-          }}
+          scene={{ ...sceneColors, highlight, lightSize, material }}
           tones={tones}
           ball={ball}
           look={{ hueShift, contrast, bw }}

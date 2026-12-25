@@ -71,6 +71,11 @@ def add_sphere(job):
     skin.inputs["Roughness"].default_value = job["roughness"]
     skin.inputs["IOR"].default_value = job["ior"]
     skin.inputs["Metallic"].default_value = float(job["metal"])
+    if "steps" in job:
+        skin.subsurface_method = "RANDOM_WALK"
+        skin.inputs["Subsurface Weight"].default_value = 1
+        skin.inputs["Subsurface Radius"].default_value = job["steps"]
+        skin.inputs["Subsurface Scale"].default_value = 1
     links.new(skin.outputs[0], out.inputs[0])
     sphere.data.materials.append(paint)
 

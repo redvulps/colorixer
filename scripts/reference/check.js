@@ -101,7 +101,7 @@ function measure({ scenes, looks, picture, cell, reference }) {
 }
 
 function page() {
-  const files = ['pathTracer', 'sphereScene', 'studio'].map((name) =>
+  const files = ['pathTracer', 'sphereScene', 'insideTable', 'studio'].map((name) =>
     name === 'pathTracer' ? `src/components/Studio/${name}.ts` : `src/utils/${name}.ts`,
   );
   const sources = Object.fromEntries(files.map((file) => [file, compiled(file)]));

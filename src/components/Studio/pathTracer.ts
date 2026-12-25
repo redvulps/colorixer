@@ -3,6 +3,7 @@ import type { ExpoWebGLRenderingContext } from 'expo-gl';
 import {
   amongFacets,
   type Highlight,
+  insideOf,
   lampCenter,
   lampRadius,
   type Look,
@@ -57,18 +58,28 @@ vec4 random(uvec4 seed) { return vec4(pcg(seed) >> 8u) / 16777216.0; }
  * that step this way cover the lamp and the directions sooner than chance does: the picture is as
  * clean with about half the paths.
  */
-const STEPS = (() => {
+const steps = (count: number) => {
   let root = 2;
-  for (let i = 0; i < 40; i++) root = (1 + root) ** (1 / 13);
+  for (let i = 0; i < 40; i++) root = (1 + root) ** (1 / (count + 1));
   const step = (i: number) => `${Math.floor(root ** -(i + 1) * 2 ** 32)}u`;
-  return [0, 4, 8].map((i) => `uvec4(${[0, 1, 2, 3].map((k) => step(i + k)).join(', ')})`);
-})();
+  return Array.from(
+    { length: count / 4 },
+    (_, i) => `uvec4(${[0, 1, 2, 3].map((k) => step(4 * i + k)).join(', ')})`,
+  );
+};
+/** For the path itself, and for the walks inside the sphere */
+const STEPS = [...steps(12), ...steps(4 * (SCENE.turns + 2))];
+
+/** Views for which the light that comes back out is counted, and the walks for each */
+const SHARES = 32;
+const COUNTED = 6144;
 
 /**
  * One batch of paths per pixel, averaged with the ones before. A sphere sits on a matte floor, lit
  * by a round one-sided lamp and an even sky. It is matte paint under a thin coat, or metal. Both
  * mirror light off GGX facets, each by its own angle, and the paint gets the light that the coat as
- * a whole lets by. Each hit looks for the lamp, then the path goes on until it leaves the scene.
+ * a whole lets by. In skin, wax and marble that light goes in and comes out at another place. Each
+ * hit looks for the lamp, then the path goes on until it leaves the scene.
  * `scripts/reference` holds the same scene for Blender Cycles and measures one against the other.
  */
 const TRACE = `#version 300 es
@@ -91,9 +102,16 @@ uniform bool uMetal;
 uniform float uAlpha2;
 uniform float uMirrored[${MIRROR_STEPS + 1}];
 uniform vec3 uAmong;
+uniform bool uInside;
+uniform vec3 uSteps;
+uniform vec3 uKept;
+uniform vec3 uEdge;
+uniform vec3 uFade;
+uniform highp sampler2D uShares;
+uniform bool uCounting;
 out vec4 color;
 ${HASH}
-const uvec4 STEPS[3] = uvec4[](${STEPS.join(', ')});
+const uvec4 STEPS[${STEPS.length}] = uvec4[](${STEPS.join(', ')});
 // Four numbers that start at random for each pixel and go on in even steps from path to path
 vec4 even(int use, uvec2 pixel, uint path) {
   return vec4((pcg(uvec4(pixel, 0u, uint(use) + 1000u)) + path * STEPS[use]) >> 8u) / 16777216.0;
@@ -201,8 +219,8 @@ vec3 byMirroring(vec3 n, vec3 v, vec3 l, float aims) {
   float aimed = aims * reach * reach / (facing * r2);
   return uLight * (glow() * found / (aimed + found));
 }
-// A mirror direction off the rough surface, picked by the facets the viewer sees (Heitz 2018)
-vec3 glossRay(vec3 n, vec3 v, vec2 u) {
+// One of the facets of the rough surface that the viewer sees (Heitz 2018)
+vec3 facet(vec3 n, vec3 v, vec2 u) {
   float alpha = sqrt(uAlpha2);
   mat2x3 frame = basis(n);
   vec3 local = vec3(v * frame, dot(v, n));
@@ -215,8 +233,71 @@ vec3 glossRay(vec3 n, vec3 v, vec2 u) {
   p.y = (1.0 - k) * sqrt(max(0.0, 1.0 - p.x * p.x)) + k * p.y;
   vec3 h = p.x * t1 + p.y * t2 + sqrt(max(0.0, 1.0 - dot(p, p))) * s;
   h = normalize(vec3(alpha * h.xy, max(0.0, h.z)));
-  return reflect(-v, normalize(frame * h.xy + n * h.z));
+  return normalize(frame * h.xy + n * h.z);
 }
+
+float total(vec3 c) { return c.r + c.g + c.b; }
+// Follows light back from the surface at n, seen from v, to the place where it went in. Sets n to
+// that place and returns the share of each color that makes it. The way is picked for one color and
+// weighed for all three (Wilkie et al. 2014), and wanted is how often each color gets to pick.
+vec3 inside(inout vec3 n, vec3 v, int picked, vec3 wanted, uvec4 seed, bool first) {
+  vec4 u = first ? even(3, seed.xy, seed.z) : random(seed);
+  vec3 d = refract(-v, facet(n, v, u.xy), ${f(1 / SCENE.ior)});
+  if (dot(d, n) >= 0.0) return vec3(0.0);
+  vec3 p = n;
+  vec3 odds = vec3(1.0);
+  vec3 kept = vec3(1.0);
+  for (int i = 0; i <= ${SCENE.turns}; i++) {
+    seed.w++;
+    u = first ? even(4 + i, seed.xy, seed.z) : random(seed);
+    float far = -log(1.0 - u.x) * uSteps[picked];
+    float b = dot(p, d);
+    float wall = sqrt(max(0.0, b * b - dot(p, p) + 1.0)) - b;
+    if (far >= wall) {
+      n = normalize(p + d * wall);
+      odds *= exp(-wall / uSteps);
+      return kept * odds / dot(wanted, odds);
+    }
+    p += d * far;
+    odds *= exp(-far / uSteps) / uSteps;
+    kept *= uKept;
+    float z = 2.0 * u.y - 1.0;
+    d = vec3(sqrt(1.0 - z * z) * vec2(cos(TAU * u.z), sin(TAU * u.z)), z);
+  }
+  // By now the light wanders with no direction. Where it leaves a ball follows from how deep it is:
+  // exactly if nothing fades (Poisson's integral), and closely, with an exact total, if it does.
+  float depth = max(0.01, length(p));
+  vec3 g = depth / uEdge;
+  vec3 rest = (uEdge - depth) / uEdge;
+  float spread = rest[picked] + 2.0 * g[picked] * u.y;
+  float off = rest[picked] * (1.0 - u.y) * (rest[picked] * (1.0 + g[picked]) / spread + rest[picked]) / spread;
+  vec3 away = sqrt(rest * rest + 2.0 * g * off);
+  odds *= rest * (1.0 + g) / (away * away * away);
+  vec3 lost = exp(-2.0 * uFade * g);
+  kept *= (1.0 + uFade * away) * exp(-uFade * away) * 2.0 * (1.0 - lost)
+    / ((1.0 - exp(-2.0 * uFade)) * (1.0 + g - rest * lost));
+  vec3 up = normalize(p);
+  n = normalize(up * (1.0 - off) + basis(up) * (sqrt(max(0.0, off * (2.0 - off))) * vec2(cos(TAU * u.z), sin(TAU * u.z))));
+  return kept * odds / dot(wanted, odds);
+}
+
+// Mean share of the light that comes back out toward a viewer, counted before
+vec3 shareAt(float nv) {
+  float x = clamp(nv * ${f(SHARES)} - 0.5, 0.0, ${f(SHARES - 1)});
+  int i = min(int(x), ${SHARES - 2});
+  vec3 share = mix(texelFetch(uShares, ivec2(i, 0), 0).rgb, texelFetch(uShares, ivec2(i + 1, 0), 0).rgb, x - float(i));
+  return uPacked ? share * share * 4.0 : share;
+}
+vec3 countShares() {
+  float nv = gl_FragCoord.x / ${f(SHARES)};
+  vec3 sum = vec3(0.0);
+  for (uint i = 0u; i < ${COUNTED}u; i++) {
+    vec3 n = vec3(0.0, 0.0, 1.0);
+    sum += inside(n, vec3(sqrt(1.0 - nv * nv), 0.0, nv), int(i % 3u), vec3(1.0 / 3.0), uvec4(0u, 0u, i, 0u), true);
+  }
+  return sum / ${f(COUNTED)};
+}
+vec2 onLamp(float i, vec2 u) { return vec2(fract(i * 0.3819660 + u.x), (i + u.y) / AIMS); }
 
 vec4 trace(vec2 pixel, uvec4 seed, uint path, mat2x3 frame) {
   vec4 start = even(0, seed.xy, path);
@@ -231,6 +312,7 @@ vec4 trace(vec2 pixel, uvec4 seed, uint path, mat2x3 frame) {
   bool fromSphere = false;
 
   for (int bounce = 0; bounce <= ${SCENE.bounces}; bounce++) {
+    if (total(carried) < 1e-6) break;
     seed.w = uint(2 * bounce);
     vec4 u = bounce < 2 ? even(1 + bounce, seed.xy, path) : random(seed);
     float ball = fromSphere ? -1.0 : hitSphere(o, d);
@@ -238,34 +320,76 @@ vec4 trace(vec2 pixel, uvec4 seed, uint path, mat2x3 frame) {
       vec3 n = normalize(o + d * ball);
       vec3 v = -d;
       float mirrored = mirroredAt(dot(n, v));
-      vec3 paint = uMetal ? vec3(0.0) : uBase * (1.0 - mirrored);
+      vec3 paint = uMetal || uInside ? vec3(0.0) : uBase * (1.0 - mirrored);
       vec3 gain = uMetal ? 1.0 + uAmong * ((1.0 - mirrored) / mirrored) : vec3(1.0);
       float aims = bounce == 0 ? AIMS : 1.0;
+      vec3 entry = n;
+      vec3 sent = paint;
+      vec3 around = vec3(0.0);
+      if (uInside && bounce == 0) {
+        // The share of light that comes back out changes a lot from walk to walk, but its mean is
+        // known. So the walks only say how the light where it went in differs from the light at n.
+        vec3 known = (1.0 - mirrored) * shareAt(dot(n, v));
+        around = uSky * (0.5 + 0.5 * n.y) + uFloor * (uSky + uLight * uLamp.y / length(uLamp)) * (0.25 - 0.25 * n.y);
+        found = known * around;
+        paint = known;
+        float drawn = random(uvec4(seed.xyz, 63u)).x;
+        float bright = 0.0;
+        for (int color = 0; color < 3; color++) {
+          vec3 at = n;
+          uvec4 walk = uvec4(seed.xy, 3u * path + uint(color), 0u);
+          vec3 share = (1.0 - mirrored) * inside(at, v, color, vec3(1.0 / 3.0), walk, true);
+          for (float i = float(color); i < AIMS; i += 3.0) {
+            vec4 ray = lampRay(at, frame, onLamp(i, u.zw));
+            found += share * uLight * (ray.w * max(0.0, dot(at, ray.xyz)) / AIMS);
+          }
+          paint -= share / 3.0;
+          // The path goes on from one of the three, more often from one that gives more light
+          float mine = total(share);
+          if (mine <= 0.0) continue;
+          bright += mine;
+          if (mine > drawn * bright) {
+            drawn = drawn * bright / mine;
+            entry = at;
+            sent = share / mine;
+          } else {
+            drawn = (drawn * bright - mine) / (bright - mine);
+          }
+        }
+        sent *= bright / 3.0;
+      } else if (uInside) {
+        vec3 wanted = carried / total(carried);
+        uvec4 walk = uvec4(seed.xyz, 64u * uint(bounce));
+        float pick = random(walk).w;
+        int color = pick < wanted.r ? 0 : pick < wanted.r + wanted.g ? 1 : 2;
+        sent = (1.0 - mirrored) * inside(entry, v, color, wanted, walk, false);
+        vec4 ray = lampRay(entry, frame, u.zw);
+        found += carried * sent * uLight * (ray.w * max(0.0, dot(entry, ray.xyz)));
+      }
       if (bounce == 0) {
         // An even spread over the lamp, turned at random, keeps the sphere clean from the start
         seen = 1.0;
-        vec3 sum = vec3(0.0);
         for (float i = 0.0; i < AIMS; i++) {
-          vec2 at = vec2(fract(i * 0.3819660 + u.z), (i + u.w) / AIMS);
-          sum += byAiming(n, v, paint, gain, lampRay(n, frame, at), AIMS);
+          found += byAiming(n, v, paint, gain, lampRay(n, frame, onLamp(i, u.zw)), AIMS) / AIMS;
         }
-        found = sum / AIMS;
       } else {
         found += carried * byAiming(n, v, paint, gain, lampRay(n, frame, u.zw), 1.0);
       }
-      vec3 l = glossRay(n, v, u.xy);
-      vec3 sent = gain * facetTint(sqrt(max(0.0, 0.5 + 0.5 * dot(v, l)))) * unblocked(n, v, l);
-      if (dot(n, l) > 0.0) found += carried * sent * byMirroring(n, v, l, aims);
+      vec3 l = reflect(-v, facet(n, v, u.xy));
+      vec3 shine = gain * facetTint(sqrt(max(0.0, 0.5 + 0.5 * dot(v, l)))) * unblocked(n, v, l);
+      if (dot(n, l) > 0.0) found += carried * shine * byMirroring(n, v, l, aims);
       float chance = uMetal ? 1.0 : clamp(mirrored, 0.15, 0.85);
       seed.w += 1u;
       float pick = bounce == 0 ? start.z : bounce == 1 ? start.w : random(seed).x;
       if (pick < chance) {
         if (dot(n, l) <= 0.0) break;
         d = l;
-        carried *= sent / chance;
+        carried *= shine / chance;
       } else {
-        d = cosineRay(n, u.xy);
-        carried *= paint / (1.0 - chance);
+        d = cosineRay(entry, u.xy);
+        carried *= sent / (1.0 - chance);
+        found -= carried * around;
+        n = entry;
       }
       o = n;
       fromSphere = true;
@@ -294,12 +418,12 @@ void main() {
   vec2 pixel = vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y);
   mat2x3 frame = basis(normalize(uLamp));
   vec4 sum = vec4(0.0);
-  for (int i = 0; i < uSamples; i++) {
+  for (int i = 0; i < uSamples && !uCounting; i++) {
     uvec4 seed = uvec4(uvec2(gl_FragCoord.xy), uint(uFrame * 64 + i), 0u);
     sum += trace(pixel, seed, uint(uFirst + i), frame);
   }
-  vec4 mean = sum / float(uSamples);
-  if (uFrame > 0) mean = mix(texelFetch(uPrevious, ivec2(gl_FragCoord.xy), 0), mean, 1.0 / float(uFrame + 1));
+  vec4 mean = uCounting ? vec4(countShares(), 1.0) : sum / float(uSamples);
+  if (uFrame > 0) mean = mix(texelFetch(uPrevious, ivec2(gl_FragCoord.xy), 0), mean, float(uSamples) / float(uFirst + uSamples));
   // Eight bits have to hold light above 1 too
   color = uPacked ? vec4(sqrt(clamp(mean.rgb / 4.0, 0.0, 1.0)), mean.a) : mean;
 }`;
@@ -390,12 +514,19 @@ void main() {
 
 /** Paths per pixel after which the picture is clean and the GPU can rest */
 const ENOUGH = 256;
+/** The same where light goes in, because each walk inside ends at another place */
+const ENOUGH_INSIDE = 512;
 const MAX_BATCH = 16;
 /** Paths per pixel in one go, where the GPU cannot average frames */
 const SINGLE_PASS = 48;
 /** GPU time to aim for per frame, in ms, so aiming the light stays fluid */
 const FRAME_BUDGET = 12;
+/** The same once the picture has stood still for some paths, to finish it sooner */
+const STILL_BUDGET = 33;
+const STILL = 32;
 const TIMED_FRAMES = 8;
+/** A read back faster than this, in ms, found the GPU idle */
+const NO_WAIT = 2;
 
 function link(gl: ExpoWebGLRenderingContext, fragment: string): WebGLProgram {
   const program = gl.createProgram();
@@ -428,10 +559,17 @@ export class PathTracer {
   private size: [number, number] = [1, 1];
   /** How the light is kept between frames: the best the GPU can draw to */
   private format: 'float' | 'half' | 'packed' = 'float';
+  /** Light that comes back out of the material, and the material and color it was counted for */
+  private shares?: { texture: WebGLTexture; buffer: WebGLFramebuffer; of: string };
   private frame = 0;
   private samples = 0;
+  private enough = ENOUGH;
   private batch = 2;
   private timed = 0;
+  /** GPU time of one path per pixel, in ms, with its part of what a frame costs anyway */
+  private cost = FRAME_BUDGET / 2;
+  /** When the last batch went to the GPU, while the picture is not done */
+  private sent?: number;
 
   /** `density` is screen pixels per dp and `scale` the traced pixels per dp */
   constructor(
@@ -454,7 +592,7 @@ export class PathTracer {
       Math.max(1, Math.round(gl.drawingBufferWidth * ratio)),
       Math.max(1, Math.round(gl.drawingBufferHeight * ratio)),
     ];
-    this.targets = [this.target(), this.target()];
+    this.targets = [this.target(this.size), this.target(this.size)];
     if (
       this.format !== 'packed' &&
       gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE
@@ -465,7 +603,7 @@ export class PathTracer {
     this.restart();
   }
 
-  private target() {
+  private target(size: [number, number]) {
     const { gl } = this;
     const [inner, type] = {
       float: [gl.RGBA32F, gl.FLOAT],
@@ -475,7 +613,7 @@ export class PathTracer {
     const texture = gl.createTexture();
     const buffer = gl.createFramebuffer();
     gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, inner, ...this.size, 0, gl.RGBA, type, null);
+    gl.texImage2D(gl.TEXTURE_2D, 0, inner, ...size, 0, gl.RGBA, type, null);
     for (const side of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) {
       gl.texParameteri(gl.TEXTURE_2D, side, gl.CLAMP_TO_EDGE);
     }
@@ -488,11 +626,12 @@ export class PathTracer {
   }
 
   private release() {
-    for (const { texture, buffer } of this.targets) {
+    for (const { texture, buffer } of [...this.targets, ...(this.shares ? [this.shares] : [])]) {
       this.gl.deleteTexture(texture);
       this.gl.deleteFramebuffer(buffer);
     }
     this.targets = [];
+    this.shares = undefined;
   }
 
   private at(program: WebGLProgram, name: string) {
@@ -512,7 +651,7 @@ export class PathTracer {
   }
 
   get done() {
-    return this.samples >= (this.averages ? ENOUGH : 1);
+    return this.samples >= (this.averages ? this.enough : 1);
   }
 
   /** Traces one more batch, unless the picture is clean, and draws the result */
@@ -520,7 +659,11 @@ export class PathTracer {
     const { gl } = this;
     const started = performance.now();
     const traced = !this.done;
-    if (traced) this.traceBatch(scene, ball);
+    if (traced) {
+      this.catchUp();
+      this.traceBatch(scene, ball);
+      this.sent = this.done ? undefined : performance.now();
+    }
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
@@ -542,9 +685,12 @@ export class PathTracer {
   private traceBatch(scene: TracedScene, ball: Ball) {
     const { gl, trace } = this;
     const [previous, next] = this.targets;
-    const count = this.averages ? this.batch : SINGLE_PASS;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, next.buffer);
-    gl.viewport(0, 0, ...this.size);
+    const { base, lamp, sky, floor } = sceneLights(scene);
+    const inside = insideOf(scene.material, base);
+    this.enough = inside ? ENOUGH_INSIDE : ENOUGH;
+    const budget = this.samples < STILL ? FRAME_BUDGET : STILL_BUDGET;
+    const fit = Math.min(MAX_BATCH, Math.max(1, Math.round(budget / this.cost)));
+    const count = this.averages ? fit : SINGLE_PASS;
     gl.useProgram(trace);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, previous.texture);
@@ -562,7 +708,6 @@ export class PathTracer {
     gl.uniform1i(this.at(trace, 'uPacked'), this.averages ? 0 : 1);
     gl.uniform3f(this.at(trace, 'uLamp'), ...lampCenter(scene.highlight));
     gl.uniform1f(this.at(trace, 'uLampRadius'), lampRadius(scene.lightSize));
-    const { base, lamp, sky, floor } = sceneLights(scene);
     gl.uniform3f(this.at(trace, 'uLight'), ...lamp);
     gl.uniform3f(this.at(trace, 'uSky'), ...sky);
     gl.uniform3f(this.at(trace, 'uFloor'), ...floor);
@@ -573,30 +718,74 @@ export class PathTracer {
     gl.uniform1fv(this.at(trace, 'uMirrored'), mirrored);
     const [r, g, b] = base.map((v) => amongFacets(v, mean));
     gl.uniform3f(this.at(trace, 'uAmong'), r, g, b);
+    gl.uniform1i(this.at(trace, 'uInside'), inside ? 1 : 0);
+    if (inside) {
+      gl.uniform3f(this.at(trace, 'uSteps'), ...inside.steps);
+      gl.uniform3f(this.at(trace, 'uKept'), ...inside.kept);
+      gl.uniform3f(this.at(trace, 'uEdge'), ...inside.edge);
+      gl.uniform3f(this.at(trace, 'uFade'), ...inside.fade);
+      this.countShares(`${JSON.stringify(scene.material)} ${scene.base}`);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, next.buffer);
+    gl.viewport(0, 0, ...this.size);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     this.targets = [next, previous];
     this.frame++;
     this.samples += count;
+    this.batch = count;
   }
 
-  /** Reads a pixel back to wait for the GPU, then fits the work of a frame to its speed */
+  /** Counts how much light comes back out of a material, unless it is the same as last time */
+  private countShares(of: string) {
+    const { gl, trace } = this;
+    gl.activeTexture(gl.TEXTURE1);
+    if (this.shares?.of !== of) {
+      this.shares = { ...(this.shares ?? this.target([SHARES, 1])), of };
+      // A texture cannot be read while it is drawn
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.shares.buffer);
+      gl.viewport(0, 0, SHARES, 1);
+      gl.uniform1i(this.at(trace, 'uShares'), 1);
+      gl.uniform1i(this.at(trace, 'uCounting'), 1);
+      // The first frame of a picture does not blend with the one before
+      gl.uniform1i(this.at(trace, 'uFrame'), 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.uniform1i(this.at(trace, 'uCounting'), 0);
+      gl.uniform1i(this.at(trace, 'uFrame'), this.frame);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.shares.texture);
+  }
+
+  /**
+   * Waits for the batch before this one, so frames do not queue up, and learns what a path costs.
+   * One batch stays on its way: a GPU that waits for each frame takes three times as long.
+   */
+  private catchUp() {
+    const { gl, sent } = this;
+    if (sent === undefined || !this.averages || this.timed < TIMED_FRAMES) return;
+    const asked = performance.now();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.targets[0].buffer);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, new Float32Array(4));
+    const now = performance.now();
+    // Without a wait the batch was done earlier, so its time only says that more would fit
+    const cost =
+      now - asked < NO_WAIT
+        ? Math.min(this.cost / 2, (now - sent) / this.batch)
+        : (now - sent) / this.batch;
+    this.cost = Math.max(0.1, this.cost + 0.3 * (cost - this.cost));
+  }
+
+  /** Times the first frames one by one, and traces fewer pixels where the GPU is too slow */
   private tune(started: number) {
     const { gl } = this;
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     // The first frame also pays for the shader compiler
     if (this.timed++ === 0) return;
-    const spent = Math.max(1, performance.now() - started);
+    const spent = Math.max(0.1, performance.now() - started);
+    this.cost = spent / this.batch;
     if (this.batch === 1 && spent > 2 * FRAME_BUDGET && this.scale > 0.75) {
       this.scale = Math.max(0.75, this.scale * 0.75);
       this.allocate();
-      return;
-    }
-    const fit = Math.round((this.batch * FRAME_BUDGET) / spent);
-    // A changed batch would weigh the frames unevenly, so the average starts over
-    const batch = Math.min(MAX_BATCH, this.batch * 2, Math.max(1, fit));
-    if (batch !== this.batch) {
-      this.batch = batch;
-      this.restart();
     }
   }
 }

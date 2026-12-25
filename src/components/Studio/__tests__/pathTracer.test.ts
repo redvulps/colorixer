@@ -81,6 +81,99 @@ it('starts over when the scene changes', () => {
   expect(known.uniform1i).toHaveBeenCalledWith('uFrame', 0);
 });
 
+it('counts the light that skin gives back once for each color', () => {
+  const { gl, known } = fakeGl();
+  const tracer = new PathTracer(gl, 2, 1.5);
+  const draws = jest.mocked(known.drawArrays as jest.Mock);
+  const drawsFor = (scene: TracedScene) => {
+    draws.mockClear();
+    tracer.draw(scene, BALL, LOOK);
+    return draws.mock.calls.length;
+  };
+  const skin = { ...SCENE, material: MATERIALS.skin };
+  expect(drawsFor(skin)).toBe(3);
+  expect(drawsFor(skin)).toBe(2);
+  expect(drawsFor({ ...skin, base: '#c79a85' })).toBe(3);
+  expect(drawsFor(SCENE)).toBe(2);
+});
+
+describe('on a GPU that works behind the app', () => {
+  /** Ticks at 90 Hz over a GPU that takes `cost` ms a path and 5 ms to show a frame */
+  function slowGl(cost: number) {
+    const { gl, known } = fakeGl();
+    const gpu = { cost, paths: 0, free: 0, now: 0 };
+    jest.spyOn(performance, 'now').mockImplementation(() => gpu.now);
+    known.uniform1i = jest.fn((name: string, value: number) => {
+      if (name === 'uSamples') gpu.paths = value;
+    });
+    known.drawArrays = jest.fn(() => {
+      gpu.free = Math.max(gpu.free, gpu.now) + (gpu.paths ? gpu.paths * gpu.cost : 5);
+      gpu.paths = 0;
+    });
+    known.readPixels = jest.fn(() => {
+      gpu.now = Math.max(gpu.now, gpu.free) + 0.5;
+    });
+    const tracer = new PathTracer(gl, 2, 1.5);
+    /** Draws up to `frames` frames, and returns the time from each one to the next */
+    const run = (scene: TracedScene, frames = Infinity) => {
+      const times = [];
+      while (!tracer.done && times.length < frames) {
+        const started = gpu.now;
+        tracer.draw(scene, BALL, LOOK);
+        gpu.now = Math.ceil((gpu.now + 2) / 11) * 11;
+        times.push(gpu.now - started);
+      }
+      return times;
+    };
+    return { tracer, gpu, known, run };
+  }
+  const sum = (times: number[]) => times.reduce((a, b) => a + b, 0);
+  const skin = { ...SCENE, material: MATERIALS.skin };
+  afterEach(() => jest.restoreAllMocks());
+
+  it('keeps the GPU busy without a queue of frames', () => {
+    const { tracer, gpu, run } = slowGl(8);
+    run(SCENE);
+    tracer.restart();
+    const times = run(skin);
+    // 512 paths, each 8 ms, and 5 ms for each frame shown
+    expect(sum(times)).toBeLessThan(1.15 * (512 * 8 + times.length * 5));
+    expect(sum(times)).toBeLessThan(6600);
+    expect(Math.max(...times)).toBeLessThanOrEqual(55);
+    expect(gpu.free - gpu.now).toBeLessThan(66);
+  });
+
+  it('stays fluid while the light moves', () => {
+    const { tracer, run } = slowGl(8);
+    run(SCENE);
+    const times = Array.from({ length: 60 }, () => {
+      tracer.restart();
+      return run(skin, 1)[0];
+    });
+    expect(sum(times) / times.length).toBeLessThan(24);
+  });
+
+  it('finds how much a fast GPU takes, and gives less to a material that costs more', () => {
+    const { tracer, gpu, run } = slowGl(0.3);
+    expect(run(SCENE).length).toBeLessThan(50);
+    gpu.cost = 3;
+    tracer.restart();
+    const times = run(skin);
+    expect(Math.max(...times)).toBeLessThanOrEqual(66);
+    expect(sum(times)).toBeLessThan(1.6 * 512 * 3);
+  });
+
+  it('chooses how many pixels to trace only when it opens', () => {
+    const { tracer, gpu, known, run } = slowGl(8);
+    run(SCENE);
+    jest.mocked(known.texImage2D as jest.Mock).mockClear();
+    gpu.cost = 60;
+    tracer.restart();
+    run(SCENE);
+    expect(known.texImage2D).not.toHaveBeenCalled();
+  });
+});
+
 it('traces everything in one frame where the GPU has no float targets', () => {
   const { gl } = fakeGl({ targets: [] });
   expect(finish(new PathTracer(gl, 2, 1.5))).toBe(1);

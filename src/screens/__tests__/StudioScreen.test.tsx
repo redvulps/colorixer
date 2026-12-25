@@ -175,6 +175,31 @@ describe('StudioView', () => {
     expect(screen.getByTestId('studio-material-glossy')).toBeChecked();
   });
 
+  it('asks how deep light goes only in materials that let it in', async () => {
+    await renderWithProviders(<StudioView layout="phone" />);
+    const label = () => screen.getByTestId('shading-swatch-8').props.accessibilityLabel;
+    const satin = label();
+    await fireEvent.press(screen.getByTestId('studio-dock-material'));
+    expect(screen.queryByTestId('studio-depth')).toBeNull();
+    await fireEvent.press(screen.getByTestId('studio-material-wax'));
+    expect(screen.getByText('80%')).toBeOnTheScreen();
+    await waitFor(() => expect(label()).not.toBe(satin));
+
+    const wax = label();
+    for (let i = 0; i < 10; i++) {
+      await fireEvent(screen.getByTestId('studio-depth'), 'accessibilityAction', {
+        nativeEvent: { actionName: 'decrement' },
+      });
+    }
+    expect(screen.getByTestId('studio-material-wax')).toBeChecked();
+    await waitFor(() => expect(label()).not.toBe(wax));
+    // A new base color reaches these tones too
+    const shallow = label();
+    await fireEvent.press(screen.getByTestId('studio-dock-base'));
+    await fireEvent.changeText(screen.getByTestId('studio-hex-input'), '#4b86d4');
+    await waitFor(() => expect(label()).not.toBe(shallow));
+  });
+
   it('edits the light in its popover and goes back to a preset', async () => {
     await renderWithProviders(<StudioView layout="desktop" />);
     await fireEvent.press(screen.getByTestId('studio-dock-light'));
