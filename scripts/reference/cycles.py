@@ -3,10 +3,12 @@
 blender -b --factory-startup -P cycles.py -- jobs.json <threads>
 
 Each job becomes <out>, raw linear RGB as 32-bit floats, top row first. `render.js` writes the jobs.
+It reads them only from the folder it runs in.
 """
 
 import json
 import math
+import os
 import sys
 
 import bpy
@@ -14,7 +16,11 @@ import numpy as np
 import OpenImageIO as oiio
 from mathutils import Vector
 
-path, threads = sys.argv[sys.argv.index("--") + 1 :]
+name, threads = sys.argv[sys.argv.index("--") + 1 :]
+folder = os.path.realpath(os.getcwd())
+path = os.path.realpath(name)
+if not path.startswith(folder + os.sep):
+    raise ValueError(f"{name} is not in {folder}")
 BOUNCES = 64
 
 

@@ -100,8 +100,25 @@ const recorded = () => ({
 
 /** Source of an app module as CommonJS */
 const compiled = (file) =>
-  ts.transpileModule(fs.readFileSync(path.join(ROOT, file), 'utf8'), {
+  ts.transpileModule(fs.readFileSync(path.resolve(ROOT, file), 'utf8'), {
     compilerOptions: { module: 'CommonJS', target: 'ES2022', esModuleInterop: true },
   }).outputText;
 
-module.exports = { CELL, JOBS, PICTURE, PIXELS, ROOT, SCENES, compiled, jobOf, recorded };
+/** The app module sphereScene.ts, and those it needs, in Node */
+function sphereScene() {
+  require.extensions['.ts'] = (module, file) => module._compile(compiled(file), file);
+  return require('../../src/utils/sphereScene.ts');
+}
+
+module.exports = {
+  CELL,
+  JOBS,
+  PICTURE,
+  PIXELS,
+  ROOT,
+  SCENES,
+  compiled,
+  jobOf,
+  recorded,
+  sphereScene,
+};

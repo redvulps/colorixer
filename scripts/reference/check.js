@@ -10,7 +10,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { CELL, compiled, PICTURE, PIXELS, ROOT, SCENES } = require('./scenes');
+const { CELL, compiled, PICTURE, PIXELS, ROOT, SCENES, sphereScene } = require('./scenes');
 
 /** ΔE2000 that 95% of the cells of a scene must stay under. Around 1 an eye starts to notice. */
 const LIMIT = 1;
@@ -129,7 +129,7 @@ function page() {
     'utf8',
   );
   // The horizon is where the camera, tilted down, looks level
-  const { SCENE } = evaluate(sources);
+  const { SCENE } = sphereScene();
   const focal = PICTURE.radius * Math.sqrt(SCENE.distance ** 2 - 1);
   const horizon = 0.5 - (focal * Math.tan(SCENE.pitch)) / PICTURE.height;
   const input = {
@@ -158,17 +158,6 @@ let result;
 try { result = (${measure})(${safe(input)}); } catch (error) { result = { failed: String(error.stack) }; }
 document.body.textContent = 'RESULT' + JSON.stringify(result) + 'END';
 </script></body>`;
-}
-
-function evaluate(sources) {
-  const load = (name) => {
-    if (!name.startsWith('./') && !name.startsWith('src/')) return require(name);
-    const module = { exports: {} };
-    const file = name.startsWith('./') ? `src/utils/${name.slice(2)}.ts` : name;
-    new Function('module', 'exports', 'require', sources[file])(module, module.exports, load);
-    return module.exports;
-  };
-  return load('src/utils/sphereScene.ts');
 }
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'colorixer-check-'));

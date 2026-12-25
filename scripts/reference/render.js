@@ -13,18 +13,10 @@ const { promisify } = require('util');
 
 const prettier = require('prettier');
 
-const { CELL, compiled, JOBS, jobOf, PICTURE, PIXELS, recorded, SCENES } = require('./scenes');
+const { CELL, JOBS, jobOf, PICTURE, PIXELS, recorded, SCENES, sphereScene } = require('./scenes');
 
 const SAMPLES = Number(process.env.SAMPLES ?? 512);
 const AT_ONCE = 3;
-
-const load = (file) => {
-  const module = { exports: {} };
-  const find = (name) =>
-    name.startsWith('./') ? load(`src/utils/${name.slice(2)}.ts`) : require(name);
-  new Function('module', 'exports', 'require', compiled(file))(module, module.exports, find);
-  return module.exports;
-};
 
 function cells(file) {
   const picture = new Float32Array(new Uint8Array(fs.readFileSync(file)).buffer);
@@ -43,7 +35,7 @@ function cells(file) {
 
 async function main() {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'colorixer-reference-'));
-  const jobs = Object.keys(SCENES).map((name) => jobOf(load('src/utils/sphereScene.ts'), name));
+  const jobs = Object.keys(SCENES).map((name) => jobOf(sphereScene(), name));
   const kept = new Map();
   if (!process.env.ALL && fs.existsSync(JOBS)) {
     const { pixels, jobs: before } = recorded();
@@ -57,17 +49,17 @@ async function main() {
   const threads = Math.max(1, Math.floor((os.cpus().length - 3) / AT_ONCE));
   await Promise.all(
     Array.from({ length: AT_ONCE }, (_, i) => {
-      const part = path.join(folder, `jobs${i}.json`);
+      const part = `jobs${i}.json`;
       const mine = changed.filter((_job, k) => k % AT_ONCE === i);
       fs.writeFileSync(
-        part,
+        path.join(folder, part),
         JSON.stringify(mine.map((job) => ({ ...job, samples: SAMPLES, out: out(job) }))),
       );
       const script = path.join(__dirname, 'cycles.py');
       return promisify(execFile)(
         process.env.BLENDER ?? 'blender',
         ['-b', '--factory-startup', '--python-exit-code', '1', '-P', script, '--', part, threads],
-        { maxBuffer: 1 << 28 },
+        { cwd: folder, maxBuffer: 1 << 28 },
       );
     }),
   );

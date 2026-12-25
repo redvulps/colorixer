@@ -28,7 +28,7 @@ const UNIT = 10000;
 /** Small fast random numbers from a fixed seed (Mulberry32), so each run gives the same table */
 let state = 1;
 function random() {
-  state = (state + 0x6d2b79f5) | 0;
+  state = (state + 0x6d2b79f5) >>> 0;
   let t = Math.imul(state ^ (state >>> 15), 1 | state);
   t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
   return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
@@ -100,4 +100,7 @@ export const INSIDE = {
   fs.writeFileSync(FILE, await prettier.format(text, style));
 }
 
-main();
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
