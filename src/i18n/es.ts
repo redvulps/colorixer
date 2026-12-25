@@ -151,6 +151,7 @@ const es: Dictionary = {
   'studio.ambient': 'Luz ambiental',
   'studio.lightSize': 'Tamaño de la luz',
   'studio.aimLight': 'Arrastra la esfera para dirigir la luz',
+  'studio.progress': 'Imagen lista',
   'studio.customTip': 'Toca el color de la luz para editarlo. El color base no cambia.',
   'studio.preset.warm': 'Luz cálida',
   'studio.preset.cool': 'Luz fría',

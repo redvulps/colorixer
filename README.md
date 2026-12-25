@@ -146,7 +146,7 @@ The extraction (`src/utils/extract.ts`) follows published, open methods rather t
 
 ### The Studio light
 
-The sphere in the Studio is path traced on the GPU (`src/components/Studio/pathTracer.ts`): a ball of the chosen material on a matte floor, lit by a round lamp and an even sky. Light is followed for up to 24 bounces, and nothing is tuned by eye along the way. The scene lives in `src/utils/sphereScene.ts`.
+The sphere in the Studio is path traced on the GPU (`src/components/Studio/pathTracer.ts`): a ball of the chosen material on a matte floor, lit by a round lamp and an even sky. Light is followed for up to 24 bounces, and nothing is tuned by eye along the way. The scene lives in `src/utils/sphereScene.ts`. The picture starts with noise and gets cleaner with every frame. When that takes longer than 0.3 s, a corner of the stage shows how much of it is done.
 
 - **Paint** (Matte, Satin, Glossy) is a matte color under a clear coat: Lambert under GGX with an index of refraction of 1.5. Each tiny facet of the coat mirrors light by its own angle, and the paint gets what the coat as a whole lets by. This is how the Principled material of Blender layers the two.
 - **Metal** has no paint. Its facets mirror the lamp, the sky and the floor, tinted with the base color. The light that a rough metal bounces from facet to facet is added back (Kulla and Conty, 2017; Turquin, 2019).

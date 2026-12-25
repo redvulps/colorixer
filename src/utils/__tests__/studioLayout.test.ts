@@ -35,7 +35,13 @@ it.each(SIZES)('keeps the controls apart and the sphere in view at %i × %i', (w
   for (const popover of [null, 256]) {
     for (const rampHeight of [66, 102]) {
       const layout = stageLayout({ width, height, insets: NONE, rampHeight, popover });
-      const { switcher, ramp, dock, ball } = layout;
+      const { switcher, ramp, dock, ball, progress } = layout;
+      const sphere = {
+        x: ball.cx - ball.r,
+        y: ball.cy - ball.r,
+        width: 2 * ball.r,
+        height: 2 * ball.r,
+      };
       expect(overlap(switcher, ramp)).toBe(false);
       expect(overlap(switcher, dock)).toBe(false);
       expect(overlap(ramp, dock)).toBe(false);
@@ -43,6 +49,11 @@ it.each(SIZES)('keeps the controls apart and the sphere in view at %i × %i', (w
       expect(ball.cx - ball.r).toBeGreaterThanOrEqual(0);
       expect(ball.cx + ball.r).toBeLessThanOrEqual(width);
       expect(ball.cy + ball.r).toBeLessThanOrEqual(height);
+      for (const other of [switcher, ramp, dock, sphere]) {
+        expect(overlap(progress, other)).toBe(false);
+      }
+      expect(progress.x + progress.width).toBeLessThanOrEqual(width);
+      expect(progress.y + progress.height).toBeLessThanOrEqual(height);
       if (popover === null) continue;
       const shown = Math.min(popover, layout.popover.maxHeight);
       const card = { ...layout.popover, y: layout.popover.bottom - shown, height: shown };
@@ -51,14 +62,8 @@ it.each(SIZES)('keeps the controls apart and the sphere in view at %i × %i', (w
       // A ramp in the header row stays readable; one in its own row may be covered
       if (ramp.y === switcher.y) expect(overlap(card, ramp)).toBe(false);
       expect(card.x + card.width).toBeLessThanOrEqual(width);
-      expect(
-        overlap(card, {
-          x: ball.cx - ball.r,
-          y: ball.cy - ball.r,
-          width: 2 * ball.r,
-          height: 2 * ball.r,
-        }),
-      ).toBe(false);
+      expect(overlap(card, sphere)).toBe(false);
+      expect(overlap(card, progress)).toBe(false);
     }
   }
 });

@@ -27,6 +27,8 @@ export interface StageLayout {
   /** `docked` is false while the keyboard holds the popover away from its button */
   popover: Omit<Box, 'height'> & { bottom: number; maxHeight: number; docked: boolean };
   ball: { cx: number; cy: number; r: number };
+  /** How much of the picture is done, in a corner that nothing covers */
+  progress: Box;
 }
 
 const GUTTER = 16;
@@ -38,6 +40,7 @@ const DOCK = { bar: 64, column: 68, columnHeight: 288 };
 const MIN_RAMP = 260;
 /** Least height kept for the sphere above an open popover */
 const MIN_STAGE = 120;
+const PROGRESS = { width: 52, height: 28 };
 /** Where the sphere sits in the free area, and how much of it the sphere takes */
 const BALL = { center: 0.46, height: 0.335, width: 0.365 };
 
@@ -102,6 +105,7 @@ function uprightLayout({
       cy: rampEnd + free * BALL.center,
       r: Math.max(24, Math.min(width * BALL.width, free * BALL.height)),
     },
+    progress: { ...PROGRESS, x: right - PROGRESS.width, y: rampEnd + GAP },
   };
 }
 
@@ -170,6 +174,11 @@ function sideLayout({
       cx: (covered + width) / 2,
       cy: rampEnd + free * BALL.center,
       r: Math.max(24, Math.min(reach * 0.85, free * BALL.height)),
+    },
+    progress: {
+      ...PROGRESS,
+      x: right - PROGRESS.width,
+      y: height - insets.bottom - margin - PROGRESS.height,
     },
   };
 }

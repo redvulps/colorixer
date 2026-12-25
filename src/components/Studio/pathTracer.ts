@@ -664,7 +664,12 @@ export class PathTracer {
   }
 
   get done() {
-    return this.samples >= (this.averages ? this.enough : 1);
+    return this.progress >= 1;
+  }
+
+  /** Share of the paths traced so far, up to 1 */
+  get progress() {
+    return Math.min(1, this.samples / (this.averages ? this.enough : 1));
   }
 
   /** Traces one more batch, unless the picture is clean, and draws the result */

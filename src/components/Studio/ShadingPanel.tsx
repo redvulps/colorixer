@@ -235,6 +235,7 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
           ball={ball}
           look={{ hueShift, contrast, bw }}
           handle={open === null || open === 'light'}
+          progress={layout.progress}
         />
       )}
       {open && (

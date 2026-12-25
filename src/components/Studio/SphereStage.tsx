@@ -1,14 +1,16 @@
 import { type ExpoWebGLRenderingContext, GLView } from 'expo-gl';
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, PixelRatio, StyleSheet, View } from 'react-native';
+import { Animated, PixelRatio, StyleSheet, Text, View } from 'react-native';
 
 import { type Ball, PathTracer, type TracedScene } from './pathTracer';
 import { ShadingSphere } from './ShadingSphere';
 
 import { useReduceMotion } from '@/src/hooks/useReduceMotion';
-import { shadows } from '@/src/theme/tokens';
+import { t } from '@/src/i18n';
+import { radius, shadows, colors as tokens, type } from '@/src/theme/tokens';
 import type { Look, Vec3 } from '@/src/utils/sphereScene';
 import { oklabGray, type ShadingTone } from '@/src/utils/studio';
+import type { Box } from '@/src/utils/studioLayout';
 
 /** Traced pixels per dp. The picture is soft, so more would only cost battery. */
 const TRACE_SCALE = 1.5;
@@ -17,6 +19,8 @@ const GLIDE = 0.22;
 const HANDLE = 28;
 /** Quiet time, in ms, after which a new window size gets a new drawing surface */
 const SETTLE = 200;
+/** A picture that is ready sooner than this, in ms, does not show how far it is */
+const QUICK = 300;
 
 /** Linear light at places all over the sphere, and the scene that gave it */
 export interface LitScene {
@@ -38,6 +42,8 @@ interface SphereStageProps {
   look: Look;
   /** Marks where the light hits the sphere */
   handle: boolean;
+  /** Where to show how much of the picture is done */
+  progress: Box;
 }
 
 /** The sphere, its floor and its light, path traced on the GPU behind the Studio controls */
@@ -51,6 +57,7 @@ export function SphereStage({
   ball,
   look,
   handle,
+  progress,
 }: SphereStageProps) {
   const reduceMotion = useReduceMotion();
   const [failed, setFailed] = useState(false);
@@ -66,6 +73,8 @@ export function SphereStage({
   };
   const tonedKey = JSON.stringify(toned);
   const litKey = useRef('');
+  const showProgress = useRef<(percent: number) => void>(undefined);
+  const busySince = useRef<number>(undefined);
   const mark = useRef(new Animated.ValueXY(place(ball))).current;
 
   const tick = useRef(() => {});
@@ -92,6 +101,10 @@ export function SphereStage({
     mark.setValue(place(shown.current));
     if (!engine) return;
     engine.draw(next, shown.current, shownLook);
+    const now = performance.now();
+    busySince.current = engine.done ? undefined : (busySince.current ?? now);
+    const slow = now - (busySince.current ?? now) > QUICK;
+    showProgress.current?.(slow ? Math.floor(100 * engine.progress) : 100);
     if (litKey.current !== tonedKey) {
       litKey.current = tonedKey;
       onLight({ places: engine.light(toned), scene: toned });
@@ -177,6 +190,7 @@ export function SphereStage({
           onContextCreate={onContextCreate}
         />
       )}
+      {!failed && <Progress show={showProgress} box={progress} />}
       {handle && (
         <Animated.View style={[styles.handle, { transform: mark.getTranslateTransform() }]}>
           <View style={[styles.dot, { backgroundColor: gray(scene.light) }]} />
@@ -186,7 +200,49 @@ export function SphereStage({
   );
 }
 
+/** Keeps the percentage to itself, so a new one does not render the whole stage */
+function Progress({
+  show,
+  box: { x, y, width, height },
+}: {
+  show: React.RefObject<((percent: number) => void) | undefined>;
+  box: Box;
+}) {
+  const [percent, setPercent] = useState(100);
+  useEffect(() => {
+    show.current = setPercent;
+    return () => {
+      show.current = undefined;
+    };
+  }, [show]);
+  if (percent === 100) return null;
+  return (
+    <View
+      testID="studio-progress"
+      accessible
+      accessibilityRole="progressbar"
+      accessibilityLabel={t('studio.progress')}
+      accessibilityValue={{ min: 0, max: 100, now: percent }}
+      style={[styles.progress, { left: x, top: y, width, height }]}
+    >
+      <Text style={styles.percent}>{percent}%</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  progress: {
+    position: 'absolute',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.sm,
+    backgroundColor: tokens.glass,
+  },
+  percent: {
+    ...type.labelTab,
+    fontVariant: ['tabular-nums'],
+    color: tokens.textOnPrimary,
+  },
   still: {
     position: 'absolute',
   },

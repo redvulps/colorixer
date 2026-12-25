@@ -151,6 +151,7 @@ const ptBR: Dictionary = {
   'studio.ambient': 'Luz ambiente',
   'studio.lightSize': 'Tamanho da luz',
   'studio.aimLight': 'Arraste a esfera para direcionar a luz',
+  'studio.progress': 'Imagem pronta',
   'studio.customTip': 'Toque na cor da luz para editar. A cor base não muda.',
   'studio.preset.warm': 'Luz quente',
   'studio.preset.cool': 'Luz fria',

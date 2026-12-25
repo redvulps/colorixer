@@ -150,6 +150,7 @@ const en = {
   'studio.ambient': 'Ambient light',
   'studio.lightSize': 'Light size',
   'studio.aimLight': 'Drag the sphere to aim the light',
+  'studio.progress': 'Picture ready',
   'studio.customTip': 'Tap the light color to edit it. The base color stays the same.',
   'studio.preset.warm': 'Warm light',
   'studio.preset.cool': 'Cool light',

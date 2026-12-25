@@ -34,6 +34,8 @@ export const colors = {
   inverseText: '#111318',
   grabber: '#3A3F4A',
   scrim: 'rgba(0, 0, 0, 0.55)',
+  /** Behind text that lies on the picture itself */
+  glass: 'rgba(37, 42, 51, 0.72)',
 } as const;
 
 /** Icon tones: the "Icon Tone" variable modes in the design file. */

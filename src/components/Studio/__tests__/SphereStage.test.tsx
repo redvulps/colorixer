@@ -1,4 +1,4 @@
-import { act, render } from '@testing-library/react-native';
+import { act, render, screen } from '@testing-library/react-native';
 import React from 'react';
 
 import type { TracedScene } from '../pathTracer';
@@ -36,6 +36,7 @@ const stage = (toned: TracedScene, scene = SCENE) => (
     ball={{ cx: 200, cy: 400, r: 120 }}
     look={{ ...NEUTRAL_LOOK, bw: false }}
     handle
+    progress={{ x: 300, y: 8, width: 52, height: 28 }}
   />
 );
 const frames = (time = 500) => act(async () => void jest.advanceTimersByTime(time));
@@ -51,6 +52,21 @@ beforeEach(() => {
 afterEach(() => {
   jest.restoreAllMocks();
   jest.useRealTimers();
+});
+
+it('tells how much of a slow picture is done, until it is ready', async () => {
+  const skin = { ...SCENE, material: MATERIALS.skin };
+  await render(stage(skin, skin));
+  await frames(100);
+  expect(screen.queryByTestId('studio-progress')).toBeNull();
+  await frames(300);
+  const shown = screen.getByTestId('studio-progress').props.accessibilityValue.now;
+  expect(shown).toBeGreaterThan(0);
+  expect(screen.getByText(`${shown}%`)).toBeOnTheScreen();
+  await frames(100);
+  expect(screen.getByTestId('studio-progress').props.accessibilityValue.now).toBeGreaterThan(shown);
+  await frames(3000);
+  expect(screen.queryByTestId('studio-progress')).toBeNull();
 });
 
 it('gives the light of each scene once, and again only for another scene', async () => {
