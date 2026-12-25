@@ -126,7 +126,7 @@ const es: Dictionary = {
   'studio.toneLight': 'Luz +{step}',
   'studio.toneShadow': 'Sombra -{step}',
   'studio.minStepBadge': '9 pasos · ≥ {gap}% cada',
-  'studio.compareVivid': 'Con desvío de matiz (vivo)',
+  'studio.compareVivid': 'Luz simulada (vivo)',
   'studio.compareMuddy': 'Solo oscureciendo V (opaco / fangoso)',
 
   'studio.preset.custom': 'Personalizada',
@@ -141,10 +141,10 @@ const es: Dictionary = {
   'studio.preset.night': 'Nocturna',
   'studio.preset.stylized': 'Estilizada',
   'studio.presetCaption.warm': 'Luz hacia amarillo · sombra hacia violeta',
-  'studio.presetCaption.cool': 'Luz fría rosada · sombra cálida terracota',
+  'studio.presetCaption.cool': 'Luz hacia azul · sombra hacia beige cálido',
   'studio.presetCaption.overcast': 'Luz difusa suave · leve caída de saturación',
   'studio.presetCaption.night': 'Luz lunar azul-cian · oclusión índigo profunda',
-  'studio.presetCaption.stylized': 'Desvío de matiz audaz · sombras vibrantes',
+  'studio.presetCaption.stylized': 'Luz naranja · sombras violeta',
   'studio.tipBody.warm':
     'Evita oscurecer solo hacia negro: desplazar sombras hacia azul-violeta mantiene el color vivo.',
   'studio.tipBody.cool':
@@ -154,7 +154,7 @@ const es: Dictionary = {
   'studio.tipBody.night':
     'Poca luz ambiente empuja las sombras al índigo profundo mientras el brillo queda frío y nítido.',
   'studio.tipBody.stylized':
-    'Un desvío fuerte y más saturación en las sombras dan un estilo vibrante tipo cel-shading.',
+    'Naranja contra violeta da un estilo vibrante. Sube el Desvío de matiz en Tonos para exagerarlo.',
 
   'studio.values.current': 'Paleta actual',
   'studio.values.grayscale': 'En escala de grises (OKLab)',

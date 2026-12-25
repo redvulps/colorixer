@@ -126,7 +126,7 @@ const ptBR: Dictionary = {
   'studio.toneLight': 'Luz +{step}',
   'studio.toneShadow': 'Sombra -{step}',
   'studio.minStepBadge': '9 passos · ≥ {gap}% cada',
-  'studio.compareVivid': 'Com desvio de matiz (vivo)',
+  'studio.compareVivid': 'Luz simulada (vivo)',
   'studio.compareMuddy': 'Só escurecendo V (opaco / barrento)',
 
   'studio.preset.custom': 'Personalizada',
@@ -141,10 +141,10 @@ const ptBR: Dictionary = {
   'studio.preset.night': 'Noturna',
   'studio.preset.stylized': 'Estilizada',
   'studio.presetCaption.warm': 'Luz puxada pro amarelo · sombra pro violeta',
-  'studio.presetCaption.cool': 'Luz fria rosada · sombra quente terracota',
+  'studio.presetCaption.cool': 'Luz puxada pro azul · sombra pro bege quente',
   'studio.presetCaption.overcast': 'Luz difusa suave · leve queda de saturação',
   'studio.presetCaption.night': 'Luar azul-ciano · oclusão índigo profunda',
-  'studio.presetCaption.stylized': 'Desvio de matiz ousado · sombras vibrantes',
+  'studio.presetCaption.stylized': 'Luz laranja · sombras violeta',
   'studio.tipBody.warm':
     'Evite escurecer só pro preto: puxar a sombra pro azul-violeta e manter saturação deixa a cor viva.',
   'studio.tipBody.cool':
@@ -154,7 +154,7 @@ const ptBR: Dictionary = {
   'studio.tipBody.night':
     'Pouca luz ambiente joga as sombras pro índigo profundo enquanto o brilho fica frio e nítido.',
   'studio.tipBody.stylized':
-    'Desvio forte e mais saturação nas sombras dão um visual vibrante estilo cel-shading.',
+    'Laranja contra violeta dá um visual vibrante. Aumente o Desvio de matiz em Tons pra exagerar.',
 
   'studio.values.current': 'Paleta atual',
   'studio.values.grayscale': 'Em escala de cinza (OKLab)',

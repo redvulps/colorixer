@@ -1,29 +1,34 @@
 import chroma from 'chroma-js';
 
-import { oklabGray, oklabLightness, type ShadingTone } from './studio';
+import { oklabGray, type ShadingTone } from './studio';
 
-type Vec3 = [number, number, number];
+export type Vec3 = [number, number, number];
 
 /**
- * The Studio scene: a sphere of radius 1 resting on a floor at y = 0, lit by a distant disc light
- * and the sky. The path tracer builds its shader from these numbers, so the 9 tones computed here
- * and the picture on screen describe the same scene.
+ * The Studio scene: a sphere of radius 1 centered at the origin, resting on a floor at y = -1, lit
+ * by a round lamp and by an even sky. The path tracer builds its shader from these numbers, so the
+ * 9 tones computed here and the picture on screen describe the same scene. `scripts/reference`
+ * renders it in Blender Cycles to check both.
  */
 export const SCENE = {
   /** Camera distance from the sphere, in radii, and its tilt down in radians */
   distance: 6.5,
   pitch: 0.27,
-  /** Radius of the light disc: near + far * light size */
+  /** Lamp distance, and its radius as a share of it: near + far * light size */
+  lampDistance: 7,
   spreadMin: 0.08,
   spreadRange: 0.42,
-  lightGain: 1.05,
-  skyGain: 0.75,
-  /** The light pool on the floor fades from 1 to this, over this distance */
-  poolFloor: 0.16,
-  poolRadius: 5.2,
-  /** How much of the bounced light the sphere sends back: base * tint + white */
-  bounceTint: 0.6,
-  bounceWhite: 0.2,
+  /** Light on the center of the sphere when it faces the lamp. At 1 paint shows its own color. */
+  exposure: 1.6,
+  /** Clear coat over the paint */
+  roughness: 0.45,
+  ior: 1.5,
+  /** Bounces a path may take. White on white still sends light back after 8 where they touch. */
+  bounces: 24,
+  /** Luminance up to which the screen shows the light as it is. Above, it nears white slowly. */
+  knee: 0.6,
+  /** Share of the chroma over which vivid colors ease into the brightest the screen can show */
+  ease: 0.2,
 } as const;
 
 /** Where the highlight sits on the sphere, from its center in radii: x right, y down */
@@ -41,6 +46,11 @@ const HIGH_ENOUGH = -0.35;
 const MAX_REACH = 0.85;
 
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const along = (o: Vec3, d: Vec3, t: number): Vec3 => [
+  o[0] + d[0] * t,
+  o[1] + d[1] * t,
+  o[2] + d[2] * t,
+];
 const normalize = (a: Vec3): Vec3 => {
   const length = Math.hypot(...a);
   return [a[0] / length, a[1] / length, a[2] / length];
@@ -55,46 +65,58 @@ function basis(n: Vec3): [Vec3, Vec3] {
   const t = normalize(cross(Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], n));
   return [t, cross(n, t)];
 }
+/** x and y along the two directions of a basis, z along its normal */
+const turned = ([t, b]: [Vec3, Vec3], n: Vec3, x: number, y: number, z: number): Vec3 => [
+  t[0] * x + b[0] * y + n[0] * z,
+  t[1] * x + b[1] * y + n[1] * z,
+  t[2] * x + b[2] * y + n[2] * z,
+];
 
 const COS = Math.cos(SCENE.pitch);
 const SIN = Math.sin(SCENE.pitch);
+const CAMERA: Vec3 = [0, SCENE.distance * SIN, SCENE.distance * COS];
+const FOCAL = Math.sqrt(SCENE.distance ** 2 - 1);
 
-/** A point of the visible half of the sphere, given in radii on screen, as a world normal */
-function screenNormal(x: number, y: number): Vec3 {
-  const z = Math.sqrt(Math.max(0, 1 - x * x - y * y));
-  return [x, -y * COS + z * SIN, y * SIN + z * COS];
+/** Point of the sphere the camera sees at a place on screen, in radii, and the way it looks there */
+function seenAt({ x, y }: Highlight): { n: Vec3; d: Vec3 } {
+  const d = normalize([x / FOCAL, -SIN - (y / FOCAL) * COS, -COS + (y / FOCAL) * SIN]);
+  const b = dot(CAMERA, d);
+  const h = Math.max(0, b * b - SCENE.distance ** 2 + 1);
+  return { n: normalize(along(CAMERA, d, -b - Math.sqrt(h))), d };
 }
 
-/** Light that a viewer sees mirrored at this point of the sphere. It can be under the floor. */
-function mirroredLight({ x, y }: Highlight): Vec3 {
-  const n = screenNormal(x, y);
-  const facing = 2 * (n[1] * SIN + n[2] * COS);
-  return [facing * n[0], facing * n[1] - SIN, facing * n[2] - COS];
+/** Center of the lamp that a viewer sees mirrored at this point. It can be under the floor. */
+function mirroredLamp(highlight: Highlight): Vec3 {
+  const { n, d } = seenAt(highlight);
+  const r = along(d, n, -2 * dot(d, n));
+  const b = dot(n, r);
+  return along(n, r, -b + Math.sqrt(b * b + SCENE.lampDistance ** 2 - 1));
 }
+const lampHeight = (highlight: Highlight) => mirroredLamp(highlight)[1] / SCENE.lampDistance;
 
 /** Closest highlight to a touch that a light above the floor can give */
 export function clampHighlight(touch: Highlight): Highlight {
   const scale = Math.max(1, Math.hypot(touch.x, touch.y) / MAX_REACH);
   const x = touch.x / scale;
   const y = touch.y / scale;
-  if (mirroredLight({ x, y })[1] >= MIN_LIGHT_HEIGHT) return { x, y };
+  if (lampHeight({ x, y }) >= MIN_LIGHT_HEIGHT) return { x, y };
   // Slides up the sphere, to where the light clears the floor
   const at = (k: number) => ({ x: x * (1 - 0.3 * k), y: y + (HIGH_ENOUGH - y) * k });
   let low = 0;
   let high = 1;
   for (let i = 0; i < 12; i++) {
     const middle = (low + high) / 2;
-    if (mirroredLight(at(middle))[1] < MIN_LIGHT_HEIGHT) low = middle;
+    if (lampHeight(at(middle)) < MIN_LIGHT_HEIGHT) low = middle;
     else high = middle;
   }
   return at(high);
 }
 
-/** Direction to the light that puts the highlight at this point of the sphere */
-export const lightDirection = (highlight: Highlight): Vec3 =>
-  normalize(mirroredLight(clampHighlight(highlight)));
+/** Place of the lamp that puts the highlight at this point of the sphere */
+export const lampCenter = (highlight: Highlight): Vec3 => mirroredLamp(clampHighlight(highlight));
 
-export const lightSpread = (size: number) => SCENE.spreadMin + SCENE.spreadRange * size;
+export const lampRadius = (size: number) =>
+  SCENE.lampDistance * (SCENE.spreadMin + SCENE.spreadRange * size);
 
 const linear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
 const encoded = (v: number) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
@@ -105,111 +127,458 @@ export function linearRgb(hex: string): Vec3 {
     .map((v) => linear(v / 255)) as Vec3;
 }
 
-const GOLDEN = 2.399963;
-const LIGHT_SAMPLES = 12;
-const GRID = 16;
-const RAYS = 16;
+const ALPHA2 = SCENE.roughness ** 4;
+const smithRoot = (c: number) => Math.sqrt(ALPHA2 + (1 - ALPHA2) * c * c);
+/** Share of the light a smooth facet of the coat mirrors, by the cosine of the angle to it */
+export function fresnel(c: number): number {
+  const g = Math.sqrt(SCENE.ior ** 2 - 1 + c * c);
+  const a = (g - c) / (g + c);
+  const b = (c * (g + c) - 1) / (c * (g - c) + 1);
+  return 0.5 * a * a * (1 + b * b);
+}
 
-/** Light that reaches each tone of the sphere after bouncing on a white floor */
-export interface FloorBounce {
-  light: number[];
-  sky: number[];
+const GOLDEN = 2.399963;
+/** Point i of n spread evenly over a disc */
+const spiral = (i: number, n: number, turn = 0): [number, number] => {
+  const r = Math.sqrt((i + 0.5) / n);
+  return [r * Math.cos(i * GOLDEN + turn), r * Math.sin(i * GOLDEN + turn)];
+};
+
+/** Mirrors v off the rough coat, at one of the facets it sees (Heitz 2018). x and y pick it. */
+function offCoat([v0, v1, v2]: Vec3, x: number, y0: number): { l: Vec3; vh: number } {
+  const alpha = Math.sqrt(ALPHA2);
+  const s = normalize([alpha * v0, alpha * v1, v2]);
+  const flat = Math.hypot(s[0], s[1]);
+  const t1: Vec3 = flat > 0 ? [-s[1] / flat, s[0] / flat, 0] : [1, 0, 0];
+  const half = 0.5 * (1 + s[2]);
+  const y = (1 - half) * Math.sqrt(1 - x * x) + half * y0;
+  const h = turned([t1, cross(s, t1)], s, x, y, Math.sqrt(Math.max(0, 1 - x * x - y * y)));
+  const m = normalize([alpha * h[0], alpha * h[1], Math.max(0, h[2])]);
+  const vh = v0 * m[0] + v1 * m[1] + v2 * m[2];
+  return { l: [2 * vh * m[0] - v0, 2 * vh * m[1] - v1, 2 * vh * m[2] - v2], vh };
+}
+/** Share of the light sent to l that the other facets let through */
+const unblocked = (nv: number, nl: number) =>
+  (nl * (nv + smithRoot(nv))) / (nv * smithRoot(nl) + nl * smithRoot(nv));
+
+export const COAT_STEPS = 16;
+/**
+ * All the light the rough coat mirrors, by the cosine of the view, from 0 to 1 in even steps. The
+ * paint below gets the rest. A smooth coat would mirror far more at the rim than this one does.
+ */
+export const COAT = Array.from({ length: COAT_STEPS + 1 }, (_, i) => {
+  const nv = Math.max(1e-3, i / COAT_STEPS);
+  let sum = 0;
+  for (let k = 0; k < 64; k++) {
+    const { l, vh } = offCoat([Math.sqrt(1 - nv * nv), 0, nv], ...spiral(k, 64));
+    if (l[2] > 0) sum += fresnel(vh) * unblocked(nv, l[2]);
+  }
+  return sum / 64;
+});
+function coatAt(nv: number) {
+  const i = Math.min(COAT_STEPS - 1, Math.floor(nv * COAT_STEPS));
+  return COAT[i] + (COAT[i + 1] - COAT[i]) * (nv * COAT_STEPS - i);
+}
+const COAT_MEAN =
+  COAT.reduce((sum, share, i) => sum + share * i, 0) / COAT.reduce((sum, _, i) => sum + i, 0);
+
+const LAMP_ROWS = 6;
+const LAMP_COLUMNS = 4;
+const PAINT_RAYS = 48;
+const COAT_RAYS = 12;
+/** Points on the sphere, across and down */
+const GRID = 24;
+/** Table of the light on the floor: steps away from the sphere and around it */
+const RINGS = 28;
+const TURNS = 18;
+const FARTHEST = 40;
+
+/** Light on a point for a white lamp and a white sky, at full strength */
+interface Arriving {
+  lamp: number;
+  sky: number;
+}
+
+/** What one visible point of the sphere sends to the camera, before any color */
+interface Facet {
+  /** Off the paint: straight from the lamp and sky, off a white floor, off sphere then floor */
+  paint: Arriving;
+  floor: Arriving;
+  again: Arriving;
+  /** The same mirrored by the coat */
+  coat: Arriving;
+  coatFloor: Arriving;
+}
+
+/** Share of a disc of radius 1 that lies below the height t */
+const discBelow = (t: number) => 0.5 + (Math.asin(t) + t * Math.sqrt(1 - t * t)) / Math.PI;
+
+interface LampPoint {
+  at: Vec3;
+  /** Share of the lamp it stands for */
+  share: number;
 }
 
 /**
- * Follows light from the floor to the sphere and averages it over the part of the sphere each of
- * the 9 tones covers. The rays are fixed, so the same settings always give the same palette.
+ * Points spread over the part of the lamp above the floor, each for the same area. With points on
+ * all of it, the tones would jump whenever a low lamp moves one of them past the floor.
  */
-export function floorBounce(highlight: Highlight, size: number, ambient: number): FloorBounce {
-  const toLight = lightDirection(highlight);
-  const [lt, lb] = basis(toLight);
-  const spread = lightSpread(size);
-  const lights = Array.from({ length: LIGHT_SAMPLES }, (_, i): Vec3 => {
-    const r = spread * Math.sqrt((i + 0.5) / LIGHT_SAMPLES);
-    const [a, b] = [r * Math.cos(i * GOLDEN), r * Math.sin(i * GOLDEN)];
-    return normalize([0, 1, 2].map((k) => toLight[k] + lt[k] * a + lb[k] * b) as Vec3);
+function lampPoints(lamp: Vec3, radius: number): LampPoint[] {
+  const sides = basis(along([0, 0, 0], lamp, 1 / SCENE.lampDistance));
+  const rise = Math.max(1e-6, radius * sides[1][1]);
+  const lowest = Math.max(-1, Math.min(1, (-1 - lamp[1]) / rise));
+  const hidden = discBelow(lowest);
+  const count = LAMP_ROWS * LAMP_COLUMNS;
+  return Array.from({ length: count }, (_, i) => {
+    const row = (Math.floor(i / LAMP_COLUMNS) + 0.5) / LAMP_ROWS;
+    const column = ((i % LAMP_COLUMNS) + 0.5) / LAMP_COLUMNS;
+    let low = lowest;
+    let high = 1;
+    for (let k = 0; k < 16; k++) {
+      const middle = (low + high) / 2;
+      if (discBelow(middle) < hidden + (1 - hidden) * row) low = middle;
+      else high = middle;
+    }
+    const x = (2 * column - 1) * Math.sqrt(1 - low * low);
+    return { at: turned(sides, lamp, x * radius, low * radius, 1), share: (1 - hidden) / count };
   });
-  const sums = Array.from({ length: 9 }, () => ({ light: 0, sky: 0, count: 0 }));
+}
 
+/** Points of the lamp as seen from p: direction and strength */
+function lampRays(p: Vec3, lamp: Vec3, points: LampPoint[], radius: number): [Vec3, number][] {
+  return points.map(({ at, share }) => {
+    const to: Vec3 = [at[0] - p[0], at[1] - p[1], at[2] - p[2]];
+    const d2 = dot(to, to);
+    const l = along([0, 0, 0], to, 1 / Math.sqrt(d2));
+    const facing = Math.max(0, dot(l, lamp) / SCENE.lampDistance);
+    return [l, ((facing * (SCENE.lampDistance ** 2 + radius ** 2)) / d2) * share];
+  });
+}
+
+/** Light on the floor around the sphere, as a function of the place */
+function floorTable(lamp: Vec3, points: LampPoint[], radius: number) {
+  const turn = Math.atan2(lamp[2], lamp[0]);
+  const table: { lamp: number; sky: number; byLamp: number; bySky: number }[] = [];
+  for (let ring = 0; ring <= RINGS; ring++) {
+    const away = FARTHEST * (ring / RINGS) ** 3;
+    // Share of the view of the floor that the sphere fills
+    const filled = (1 + away * away) ** -1.5;
+    for (let k = 0; k <= TURNS; k++) {
+      const angle = turn + (Math.PI * k) / TURNS;
+      const p: Vec3 = [away * Math.cos(angle), -1, away * Math.sin(angle)];
+      const cell = { lamp: 0, sky: 1 - filled, byLamp: 0, bySky: 0 };
+      for (const [l, strength] of lampRays(p, lamp, points, radius)) {
+        const b = dot(p, l);
+        const shadowed = b < 0 && b * b > dot(p, p) - 1;
+        if (!shadowed) cell.lamp += strength * Math.max(0, l[1]);
+      }
+      // The side of the sphere that faces this place
+      const reach = Math.hypot(...p);
+      const toSphere = along([0, 0, 0], p, -1 / reach);
+      const sides = basis(toSphere);
+      const cone = 1 / reach;
+      let weight = 0;
+      for (let i = 0; i < 8; i++) {
+        const [x, y] = spiral(i, 8);
+        const [sx, sy] = [x * cone, y * cone];
+        const d = turned(sides, toSphere, sx, sy, Math.sqrt(1 - sx * sx - sy * sy));
+        const b = dot(p, d);
+        const n = normalize(along(p, d, -b - Math.sqrt(Math.max(0, b * b - reach ** 2 + 1))));
+        const up = Math.max(0, d[1]);
+        weight += up;
+        cell.byLamp += (up * Math.max(0, dot(n, lamp))) / SCENE.lampDistance;
+        cell.bySky += up * (0.5 + 0.5 * n[1]);
+      }
+      if (weight > 0) {
+        cell.byLamp *= (filled * (1 - COAT_MEAN)) / weight;
+        cell.bySky *= (filled * (1 - COAT_MEAN)) / weight;
+      }
+      table.push(cell);
+    }
+  }
+  return (x: number, z: number) => {
+    const ring = Math.min(RINGS - 1e-6, RINGS * Math.cbrt(Math.hypot(x, z) / FARTHEST));
+    let angle = Math.abs(Math.atan2(z, x) - turn) % (2 * Math.PI);
+    if (angle > Math.PI) angle = 2 * Math.PI - angle;
+    const k = Math.min(TURNS - 1e-6, (angle / Math.PI) * TURNS);
+    const [r0, k0] = [Math.floor(ring), Math.floor(k)];
+    const [fr, fk] = [ring - r0, k - k0];
+    const at = r0 * (TURNS + 1) + k0;
+    const blend = (part: 'lamp' | 'sky' | 'byLamp' | 'bySky') =>
+      (table[at][part] * (1 - fk) + table[at + 1][part] * fk) * (1 - fr) +
+      (table[at + TURNS + 1][part] * (1 - fk) + table[at + TURNS + 2][part] * fk) * fr;
+    return {
+      lamp: blend('lamp'),
+      sky: blend('sky'),
+      byLamp: blend('byLamp'),
+      bySky: blend('bySky'),
+    };
+  };
+}
+
+export interface SphereLight {
+  facets: (Facet & { place: Highlight })[];
+  /** The one under the highlight, the brightest of all */
+  brightest: Facet;
+}
+
+/**
+ * Follows the light to the part of the sphere the camera sees. The rays are fixed, so the same
+ * settings always give the same palette, and colors come later, so changing one costs little.
+ */
+export function sphereLight(highlight: Highlight, size: number): SphereLight {
+  const lamp = lampCenter(highlight);
+  const radius = lampRadius(size);
+  const points = lampPoints(lamp, radius);
+  const floorAt = floorTable(lamp, points, radius);
+
+  const facetAt = (place: Highlight, turn: number): Facet => {
+    const { n, d: look } = seenAt(place);
+    const v = along([0, 0, 0], look, -1);
+    const nv = Math.max(1e-4, dot(n, v));
+    const mirror = coatAt(nv);
+    const facet: Facet = {
+      paint: { lamp: 0, sky: (1 - mirror) * (0.5 + 0.5 * n[1]) },
+      floor: { lamp: 0, sky: 0 },
+      again: { lamp: 0, sky: 0 },
+      coat: { lamp: 0, sky: 0 },
+      coatFloor: { lamp: 0, sky: 0 },
+    };
+    for (const [l, strength] of lampRays(n, lamp, points, radius)) {
+      const nl = dot(n, l);
+      if (nl <= 0) continue;
+      facet.paint.lamp += (1 - mirror) * strength * nl;
+      const h = normalize(along(v, l, 1));
+      const nh = dot(n, h);
+      const k = nh * nh * (ALPHA2 - 1) + 1;
+      facet.coat.lamp +=
+        (fresnel(dot(v, h)) * strength * nl * ALPHA2 * 0.5) /
+        (k * k * (nv * smithRoot(nl) + nl * smithRoot(nv)));
+    }
+    const sides = basis(n);
+    for (let i = 0; i < PAINT_RAYS; i++) {
+      const [x, y] = spiral(i, PAINT_RAYS, turn);
+      const d = turned(sides, n, x, y, Math.sqrt(1 - x * x - y * y));
+      if (d[1] > -1e-3) continue;
+      const far = -(n[1] + 1) / d[1];
+      const there = floorAt(n[0] + d[0] * far, n[2] + d[2] * far);
+      const share = (1 - mirror) / PAINT_RAYS;
+      facet.floor.lamp += share * there.lamp;
+      facet.floor.sky += share * there.sky;
+      facet.again.lamp += share * there.byLamp;
+      facet.again.sky += share * there.bySky;
+    }
+    const seen: Vec3 = [dot(v, sides[0]), dot(v, sides[1]), nv];
+    for (let i = 0; i < COAT_RAYS; i++) {
+      const { l, vh } = offCoat(seen, ...spiral(i, COAT_RAYS, turn));
+      if (l[2] <= 0) continue;
+      const d = turned(sides, n, ...l);
+      const share = (fresnel(vh) * unblocked(nv, l[2])) / COAT_RAYS;
+      if (d[1] > -1e-3) {
+        facet.coat.sky += share;
+        continue;
+      }
+      const far = -(n[1] + 1) / d[1];
+      const there = floorAt(n[0] + d[0] * far, n[2] + d[2] * far);
+      facet.coatFloor.lamp += share * there.lamp;
+      facet.coatFloor.sky += share * there.sky;
+    }
+    return facet;
+  };
+
+  const facets: SphereLight['facets'] = [];
   for (let i = 0; i < GRID * GRID; i++) {
     const x = (((i % GRID) + 0.5) / GRID) * 2 - 1;
     const y = ((Math.floor(i / GRID) + 0.5) / GRID) * 2 - 1;
-    if (x * x + y * y >= 1) continue;
-    const n = screenNormal(x, y);
-    const lit = lights.reduce((sum, l) => sum + Math.max(0, dot(n, l)), 0) / LIGHT_SAMPLES;
-    const bucket = sums[Math.round(toneIndex(lit, n[1], ambient))];
-    const [t, b] = basis(n);
-    let light = 0;
-    let sky = 0;
-    for (let k = 0; k < RAYS; k++) {
-      const u = (k + 0.5) / RAYS;
-      const r = Math.sqrt(u);
-      const angle = k * GOLDEN + i;
-      const [ca, sa, up] = [r * Math.cos(angle), r * Math.sin(angle), Math.sqrt(1 - u)];
-      const w = [0, 1, 2].map((m) => t[m] * ca + b[m] * sa + n[m] * up) as Vec3;
-      if (w[1] > -0.001) continue;
-      const far = -(n[1] + 1) / w[1];
-      const p: Vec3 = [n[0] + w[0] * far, -1, n[2] + w[2] * far];
-      const pool =
-        SCENE.poolFloor +
-        (1 - SCENE.poolFloor) / (1 + (p[0] ** 2 + p[2] ** 2) / SCENE.poolRadius ** 2);
-      const along = dot(p, toLight);
-      const shadowed = along < 0 && along * along > dot(p, p) - 1;
-      if (!shadowed) light += pool * SCENE.lightGain * toLight[1];
-      sky += pool * SCENE.skyGain * ambient;
-    }
-    const room = (1 - 0.8 * lit) / RAYS;
-    bucket.light += light * room;
-    bucket.sky += sky * room;
-    bucket.count++;
+    // The thin rim only mirrors what is behind the sphere, so it says little about the paint
+    if (x * x + y * y < 0.92) facets.push({ ...facetAt({ x, y }, i), place: { x, y } });
   }
-
-  const out: FloorBounce = { light: [], sky: [] };
-  sums.forEach(({ light, sky, count }, i) => {
-    // A tone the camera cannot see takes the bounce of the one next to it
-    out.light.push(count ? light / count : (out.light[i - 1] ?? 0));
-    out.sky.push(count ? sky / count : (out.sky[i - 1] ?? 0));
-  });
-  return out;
+  return { facets, brightest: facetAt(clampHighlight(highlight), 0) };
 }
 
-/** Place on the ramp, 0 (+4) to 8 (-4), for the light a point gets and how far up it faces */
-export function toneIndex(lit: number, up: number, ambient: number): number {
-  const fill = ambient * (0.35 + 0.65 * (0.5 + 0.5 * up));
-  return Math.min(8, Math.max(0, 8 * (0.95 - 0.92 * lit - 0.32 * fill * (1 - lit))));
+export interface SceneColors {
+  base: string;
+  light: string;
+  sky: string;
+  floor: string;
+  /** Strength of the sky, 0..1 */
+  ambient: number;
 }
 
-/** Adds the floor's reflected color to the four shadow tones */
-export function addFloorBounce(
-  tones: ShadingTone[],
-  bounce: FloorBounce,
-  colors: { base: string; light: string; sky: string; floor: string },
-): ShadingTone[] {
-  const [base, light, sky, floor] = [colors.base, colors.light, colors.sky, colors.floor].map(
-    linearRgb,
+type Lights = Record<'base' | 'lamp' | 'sky' | 'floor', Vec3>;
+
+/** The picked colors as linear light and as shares of light that surfaces send back */
+export function sceneLights({ base, light, sky, floor, ambient }: SceneColors): Lights {
+  const scaled = (hex: string, by: number) => linearRgb(hex).map((v) => v * by) as Vec3;
+  return {
+    base: linearRgb(base),
+    lamp: scaled(light, SCENE.exposure),
+    sky: scaled(sky, ambient),
+    floor: linearRgb(floor),
+  };
+}
+
+/** Linear light a facet sends to the camera */
+export function lightOf(facet: Facet, { base, lamp, sky, floor }: Lights): Vec3 {
+  return [0, 1, 2].map((k) => {
+    const from = (part: Arriving) => lamp[k] * part.lamp + sky[k] * part.sky;
+    return (
+      base[k] * (from(facet.paint) + floor[k] * (from(facet.floor) + base[k] * from(facet.again))) +
+      from(facet.coat) +
+      floor[k] * from(facet.coatFloor)
+    );
+  }) as Vec3;
+}
+
+/** Changes the artist makes on top of the simulation */
+export interface Look {
+  /** 0 keeps the hues of the light. 1 pushes lights to the lamp's hue and shadows to the sky's. */
+  hueShift: number;
+  /** 0.5 keeps the contrast of the light */
+  contrast: number;
+  bw: boolean;
+}
+
+/** The look that shows the simulation as it is */
+export const NEUTRAL_LOOK = { hueShift: 0, contrast: 0.5 } as const;
+
+type Lab = Vec3;
+const toLab = (c: Vec3): Lab => {
+  const [l, m, s] = [
+    0.4122214708 * c[0] + 0.5363325363 * c[1] + 0.0514459929 * c[2],
+    0.2119034982 * c[0] + 0.6806995451 * c[1] + 0.1073969566 * c[2],
+    0.0883024619 * c[0] + 0.2817188376 * c[1] + 0.6299787005 * c[2],
+  ].map((v) => Math.cbrt(Math.max(0, v)));
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
+};
+const fromLab = ([L, a, b]: Lab): Vec3 => {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  return [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ];
+};
+/** Light above the knee nears white slowly, as film does, so bright parts keep their shape */
+function toned(c: Vec3): Lab {
+  const { knee } = SCENE;
+  const y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  const scale = y > knee ? (1 - (1 - knee) * Math.exp((knee - y) / (1 - knee))) / y : 1;
+  return toLab([c[0] * scale, c[1] * scale, c[2] * scale]);
+}
+
+/** Largest share of the chroma, up to `most`, that passes the test */
+function share([L, a, b]: Lab, most: number, passes: (c: Vec3) => boolean): number {
+  const at = (t: number) => passes(fromLab([L, a * t, b * t]));
+  if (at(most)) return most;
+  let low = 0;
+  let high = most;
+  for (let i = 0; i < 10; i++) {
+    const middle = (low + high) / 2;
+    if (at(middle)) low = middle;
+    else high = middle;
+  }
+  return low;
+}
+
+/**
+ * The color the screen shows, with the same lightness and hue. A vivid color gives up chroma
+ * smoothly as it nears full brightness. A hard stop there would draw an edge on the sphere.
+ */
+function toScreen(lab: Lab): string {
+  const { ease } = SCENE;
+  const bright = share(lab, 1 + ease, (c) => Math.max(...c) <= 1.0005);
+  const near = Math.max(0, 1 - Math.abs(1 - bright) / ease);
+  const kept = Math.min(
+    Math.min(1, bright) - (ease * near * near) / 4,
+    share(lab, 1, (c) => Math.min(...c) >= -0.0005),
   );
-  let last = Infinity;
-  return tones.map((tone, i) => {
-    if (tone.step >= 0) {
-      last = oklabLightness(tone.hex);
-      return tone;
+  const c = fromLab([lab[0], lab[1] * Math.max(0, kept), lab[2] * Math.max(0, kept)]);
+  const [r, g, blue] = c.map((v) => 255 * encoded(Math.min(1, Math.max(0, v))));
+  return chroma(r, g, blue).hex();
+}
+
+const tintOf = (hex: string): [number, number] => {
+  const [, a, b] = toLab(linearRgb(hex));
+  const strength = Math.hypot(a, b);
+  return strength < 1e-4 ? [0, 0] : [a / Math.max(0.05, strength), b / Math.max(0.05, strength)];
+};
+
+/** The look as numbers for `develop` and for the shader that does the same */
+export function lookNumbers(
+  { base, light, sky }: Pick<SceneColors, 'base' | 'light' | 'sky'>,
+  { hueShift, contrast }: Pick<Look, 'hueShift' | 'contrast'>,
+) {
+  const lamp = linearRgb(light);
+  return {
+    /** Lightness of the base color under full light. The look turns around it. */
+    middle: toned(linearRgb(base).map((v, k) => v * lamp[k]) as Vec3)[0],
+    contrast: 2 ** (1.2 * (contrast - 0.5)),
+    shift: 0.25 * hueShift,
+    lampTint: tintOf(light),
+    skyTint: tintOf(sky),
+  };
+}
+
+/** From linear light to the color on screen, in OKLab, before it is fitted to the screen */
+function develop(c: Vec3, look: ReturnType<typeof lookNumbers>): Lab {
+  const [L, a, b] = toned(c);
+  const off = L - look.middle;
+  const tint = off > 0 ? look.lampTint : look.skyTint;
+  const push = look.shift * Math.abs(off);
+  return [
+    Math.min(1, Math.max(0, look.middle + off * look.contrast)),
+    a + push * tint[0],
+    b + push * tint[1],
+  ];
+}
+
+/** Color on screen for linear light. The shader does the same to the picture. */
+export const shownColor = (c: Vec3, look: ReturnType<typeof lookNumbers>) =>
+  toScreen(develop(c, look));
+
+const STEPS = [4, 3, 2, 1, 0, -1, -2, -3, -4] as const;
+
+/**
+ * The 9 tones of the lit sphere: from its highlight to its darkest shadow, with the base color
+ * under full light in the middle. Each one is the mean color of the places with that lightness.
+ */
+export function sphereTones(
+  { facets, brightest }: SphereLight,
+  colors: SceneColors,
+  look: Pick<Look, 'hueShift' | 'contrast'> = NEUTRAL_LOOK,
+): ShadingTone[] {
+  const numbers = lookNumbers(colors, look);
+  const lights = sceneLights(colors);
+  const shown = [...facets, brightest]
+    .map((facet) => develop(lightOf(facet, lights), numbers))
+    .sort((p, q) => q[0] - p[0]);
+  const lightest = shown[0][0];
+  // One point alone would make the tone jump while the light moves
+  const deep = shown.slice(-Math.ceil(shown.length * 0.03));
+  const darkest = deep.reduce((sum, tone) => sum + tone[0], 0) / deep.length;
+  const range = lightest - darkest;
+  // With the lamp behind the sphere little of it gets full light
+  const middle = Math.min(lightest - 0.3 * range, Math.max(darkest + 0.3 * range, numbers.middle));
+
+  return STEPS.map((step) => {
+    const end = step > 0 ? lightest : darkest;
+    const L = middle + ((end - middle) * Math.abs(step)) / 4;
+    const width = Math.max(1e-3, (0.4 * Math.abs(end - middle)) / 4);
+    let [a, b, total] = [0, 0, 1e-12];
+    for (const tone of shown) {
+      const weight = Math.exp(-(((tone[0] - L) / width) ** 2)) + 1e-9;
+      a += weight * tone[1];
+      b += weight * tone[2];
+      total += weight;
     }
-    const rgb = linearRgb(tone.hex).map((v, k) => {
-      const arriving = floor[k] * (light[k] * bounce.light[i] + sky[k] * bounce.sky[i]);
-      const back = arriving * (base[k] * SCENE.bounceTint + SCENE.bounceWhite);
-      return 255 * encoded(Math.min(1, v + back));
-    }) as Vec3;
-    let color = chroma(rgb);
-    // A bright floor can light the deepest shadow the most. The ramp still runs light to dark.
-    const [l, a, b] = color.oklab();
-    if (l > last) color = chroma.oklab(last, a, b);
-    const hex = color.hex();
-    last = Math.min(last, oklabLightness(hex));
-    return {
-      step: tone.step,
-      hex,
-      lightness: Math.round(oklabLightness(hex) * 100),
-      grayHex: oklabGray(hex),
-    };
+    const hex = toScreen([L, a / total, b / total]);
+    return { step, hex, lightness: Math.round(L * 100), grayHex: oklabGray(hex) };
   });
 }

@@ -1,101 +1,15 @@
 import chroma from 'chroma-js';
 
-import { hueToRyb } from '../ryb';
 import {
   analyzeValues,
   applySceneWash,
   balancePaletteValues,
   defaultSceneRoles,
   generateMuddyRamp,
-  generateShadingRamp,
   oklabGray,
   oklabLightness,
   shadingStepLabel,
 } from '../studio';
-
-describe('generateShadingRamp', () => {
-  it('returns 9 tones (+4..Base..-4) with the illuminated base at index 4', () => {
-    const ramp = generateShadingRamp('#e05a47', 'warm', 0.65, 0.7);
-    expect(ramp).toHaveLength(9);
-    expect(ramp.map((t) => t.step)).toEqual([4, 3, 2, 1, 0, -1, -2, -3, -4]);
-    expect(ramp[4].hex).not.toBe('#e05a47');
-    for (const tone of ramp) {
-      expect(tone.hex).toMatch(/^#[0-9a-f]{6}$/);
-      expect(tone.grayHex).toMatch(/^#[0-9a-f]{6}$/);
-      expect(Number.isFinite(tone.lightness)).toBe(true);
-    }
-    // Lightness decreases monotonically from +4 down to -4
-    for (let i = 1; i < ramp.length; i++) {
-      expect(ramp[i].lightness).toBeLessThan(ramp[i - 1].lightness);
-    }
-  });
-
-  it('shifts warm and cool presets in different hue directions', () => {
-    const warm = generateShadingRamp('#e05a47', 'warm', 0.75, 0.7);
-    const cool = generateShadingRamp('#e05a47', 'cool', 0.75, 0.7);
-    const baseRyb = hueToRyb(chroma('#e05a47').hsv()[0]);
-    const warmLightRyb = hueToRyb(chroma(warm[1].hex).hsv()[0]);
-    const coolLightRyb = hueToRyb(chroma(cool[1].hex).hsv()[0]);
-    // Warm highlight pulls clockwise toward yellow (~112°); cool highlight pulls toward violet/sky
-    expect(warmLightRyb).toBeGreaterThan(baseRyb);
-    expect(coolLightRyb).not.toBeCloseTo(warmLightRyb, 0);
-  });
-
-  it('produces stronger hue turn at higher hueShift', () => {
-    const subtle = generateShadingRamp('#3b82f6', 'warm', 0, 0.7);
-    const strong = generateShadingRamp('#3b82f6', 'warm', 0.9, 0.7);
-    const delta = chroma.deltaE(subtle[7].hex, strong[7].hex);
-    expect(delta).toBeGreaterThan(4);
-  });
-
-  it('lights the middle tone as well as the shadows and highlights', () => {
-    const ramp = (ambient: number, size: number, light: string) =>
-      generateShadingRamp('#ff796d', 'warm', 0.65, 0.7, { ambient, size, light });
-    const hard = ramp(0, 0, '#ffe4b5');
-    const soft = ramp(0, 1, '#ffe4b5');
-    const filled = ramp(1, 1, '#ffe4b5');
-    const pink = ramp(1, 1, '#ff96c8');
-    expect(soft[8].lightness).toBeGreaterThan(hard[8].lightness);
-    expect(filled[8].lightness).toBeGreaterThan(soft[8].lightness);
-    expect(pink[1].hex).not.toBe(filled[1].hex);
-    expect(pink[4].hex).not.toBe(filled[4].hex);
-    expect(soft[4].hex).not.toBe(hard[4].hex);
-    expect(filled[4].hex).not.toBe(soft[4].hex);
-  });
-
-  it('carries blue light into bright yellow midtones and reflected shadows', () => {
-    const ramp = (size: number, ambient: number, light = '#002fff') =>
-      generateShadingRamp('#ffd553', 'warm', 0.65, 0.7, { light, size, ambient });
-    const blue = (hex: string) => -chroma(hex).oklab()[2];
-    const wide = ramp(1, 1);
-    expect(blue(wide[4].hex)).toBeGreaterThan(blue('#ffd553'));
-    expect(blue(wide[2].hex)).toBeGreaterThan(0);
-    expect(blue(wide[2].hex)).toBeGreaterThan(blue(ramp(0, 1)[2].hex));
-    expect(blue(wide[6].hex)).toBeGreaterThan(0);
-    expect(blue(wide[8].hex)).toBeGreaterThan(blue(ramp(1, 0)[8].hex));
-    expect(ramp(1, 0).slice(5)).toEqual(ramp(1, 0, '#ff0000').slice(5));
-    for (let i = 1; i < wide.length; i++) {
-      expect(wide[i].lightness).toBeLessThan(wide[i - 1].lightness);
-    }
-  });
-
-  it('handles pure grey, black and white without NaN', () => {
-    for (const base of ['#808080', '#000000', '#ffffff']) {
-      for (const preset of ['warm', 'cool', 'overcast', 'night', 'stylized'] as const) {
-        const ramp = generateShadingRamp(base, preset, 0.65, 0.7);
-        expect(ramp).toHaveLength(9);
-        expect(ramp[4].grayHex).toBe(oklabGray(ramp[4].hex));
-        for (let i = 1; i < ramp.length; i++) {
-          expect(ramp[i].lightness).toBeLessThanOrEqual(ramp[i - 1].lightness);
-        }
-        for (const tone of ramp) {
-          expect(tone.hex).toMatch(/^#[0-9a-f]{6}$/);
-          expect(Number.isNaN(tone.lightness)).toBe(false);
-        }
-      }
-    }
-  });
-});
 
 describe('generateMuddyRamp', () => {
   it('returns 9 tones keeping the exact base color at index 4', () => {

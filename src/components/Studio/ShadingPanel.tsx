@@ -1,4 +1,4 @@
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Keyboard,
   PanResponder,
@@ -24,15 +24,15 @@ import { t } from '@/src/i18n';
 import { studioLabel, usePalette } from '@/src/state/palettes';
 import { iconTone, radius, colors as tokens, type } from '@/src/theme/tokens';
 import {
-  addFloorBounce,
   clampHighlight,
   DEFAULT_HIGHLIGHT,
-  floorBounce,
   type Highlight,
+  NEUTRAL_LOOK,
+  sphereLight,
+  sphereTones,
 } from '@/src/utils/sphereScene';
 import {
   generateMuddyRamp,
-  generateShadingRamp,
   LIGHT_COLORS,
   type ShadingPreset,
   SKY_COLORS,
@@ -40,6 +40,8 @@ import {
 import { stageLayout } from '@/src/utils/studioLayout';
 
 const NEUTRAL_FLOOR = '#7d7884';
+/** Milliseconds without a move before the palette follows the light */
+const SETTLE = 100;
 /** Popover height before it is measured */
 const POPOVER = 256;
 /** Height of the hint under the sphere, with room to spare */
@@ -68,8 +70,8 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
   const [lightSize, setLightSize] = useState(0.65);
   const [highlight, setHighlight] = useState<Highlight>(DEFAULT_HIGHLIGHT);
   const [floor, setFloor] = useState(NEUTRAL_FLOOR);
-  const [hueShift, setHueShift] = useState(0.65);
-  const [contrast, setContrast] = useState(0.7);
+  const [hueShift, setHueShift] = useState<number>(NEUTRAL_LOOK.hueShift);
+  const [contrast, setContrast] = useState<number>(NEUTRAL_LOOK.contrast);
 
   const [bw, setBw] = useState(false);
   const [open, setOpen] = useState<DockTool | null>(null);
@@ -87,25 +89,20 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
   const selectedPreset = customLight ? 'custom' : preset;
   const source = { kind: 'shading', preset: selectedPreset } as const;
 
-  // What the lamp gives by itself. The tracer adds the light the floor sends back.
-  const direct = useMemo(
-    () =>
-      generateShadingRamp(activeBase, preset, hueShift, contrast, {
-        light,
-        ambient,
-        size: lightSize,
-      }),
-    [activeBase, preset, hueShift, contrast, light, ambient, lightSize],
-  );
-  // While the light is dragged the sphere comes first, and the palette follows
-  const settledHighlight = useDeferredValue(highlight);
-  const bounce = useMemo(
-    () => floorBounce(settledHighlight, lightSize, ambient),
-    [settledHighlight, lightSize, ambient],
+  // Following the light takes many frames of a tablet, so the palette waits until the light stops
+  const [settled, setSettled] = useState({ highlight, lightSize });
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled({ highlight, lightSize }), SETTLE);
+    return () => clearTimeout(timer);
+  }, [highlight, lightSize]);
+  const lit = useMemo(
+    () => sphereLight(settled.highlight, settled.lightSize),
+    [settled.highlight, settled.lightSize],
   );
   const tones = useMemo(
-    () => addFloorBounce(direct, bounce, { base: activeBase, light, sky, floor }),
-    [direct, bounce, activeBase, light, sky, floor],
+    () =>
+      sphereTones(lit, { base: activeBase, light, sky, floor, ambient }, { hueShift, contrast }),
+    [lit, activeBase, light, sky, floor, ambient, hueShift, contrast],
   );
   const muddy = useMemo(() => generateMuddyRamp(activeBase, contrast), [activeBase, contrast]);
   const swatches = useMemo(() => pickPaletteSwatches(colors), [colors]);
@@ -210,7 +207,6 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
           width={width}
           height={height}
           scene={{
-            tones: direct.map((tone) => tone.hex),
             base: activeBase,
             light,
             sky,
@@ -219,8 +215,9 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
             lightSize,
             ambient,
           }}
+          tones={tones}
           ball={ball}
-          bw={bw}
+          look={{ hueShift, contrast, bw }}
           handle={open === null || open === 'light'}
         />
       )}

@@ -125,7 +125,7 @@ const en = {
   'studio.toneLight': 'Light +{step}',
   'studio.toneShadow': 'Shadow -{step}',
   'studio.minStepBadge': '9 steps · ≥ {gap}% each',
-  'studio.compareVivid': 'With hue shift (lively)',
+  'studio.compareVivid': 'Simulated light (lively)',
   'studio.compareMuddy': 'Darkening V only (muddy)',
 
   'studio.preset.custom': 'Custom',
@@ -140,10 +140,10 @@ const en = {
   'studio.preset.night': 'Night',
   'studio.preset.stylized': 'Stylized',
   'studio.presetCaption.warm': 'Highlights toward yellow · shadows toward violet',
-  'studio.presetCaption.cool': 'Highlights cool pink · shadows warm umber',
+  'studio.presetCaption.cool': 'Highlights toward blue · shadows toward warm beige',
   'studio.presetCaption.overcast': 'Soft diffused light · gentle saturation drop',
   'studio.presetCaption.night': 'Moonlight cyan-blue · deep indigo occlusion',
-  'studio.presetCaption.stylized': 'Bold comic hue shift · saturated shadows',
+  'studio.presetCaption.stylized': 'Orange light · violet shadows',
   'studio.tipBody.warm':
     'Avoid darkening straight to black: shifting shadows toward blue-violet keeps colors lively.',
   'studio.tipBody.cool':
@@ -153,7 +153,7 @@ const en = {
   'studio.tipBody.night':
     'Low ambient light pushes shadows deep into indigo while keeping highlights crisp and cool.',
   'studio.tipBody.stylized':
-    'Stronger hue turns and higher shadow chroma give illustrations a vibrant cel-shaded look.',
+    'Orange against violet gives illustrations a vibrant look. Raise Hue shift in Tones to push it further.',
 
   'studio.values.current': 'Current palette',
   'studio.values.grayscale': 'In grayscale (OKLab)',

@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { act, fireEvent, screen, within } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
+import chroma from 'chroma-js';
 import * as Clipboard from 'expo-clipboard';
 import React from 'react';
 import { BackHandler, Text } from 'react-native';
@@ -139,15 +140,16 @@ describe('StudioView', () => {
     expect(screen.getByTestId('studio-base-value-h').props.value).toBe('217°');
   });
 
-  it('bounces the floor color into the shadow tones only', async () => {
+  it('bounces the floor color into the tones, most of all in the shadows', async () => {
     await renderWithProviders(<StudioView layout="phone" />);
     const tone = (i: number) =>
-      screen.getByTestId(`shading-swatch-${i}`).props.accessibilityLabel as string;
-    const [base, shadow] = [tone(4), tone(7)];
+      (screen.getByTestId(`shading-swatch-${i}`).props.accessibilityLabel as string).slice(-7);
+    const [light, shadow] = [tone(1), tone(7)];
     await fireEvent.press(screen.getByTestId('studio-dock-floor'));
     await fireEvent.changeText(screen.getByTestId('studio-floor-hex'), '#4b86d4');
-    expect(tone(4)).toBe(base);
-    expect(tone(7)).not.toBe(shadow);
+    const inShadow = chroma.deltaE(tone(7), shadow);
+    expect(inShadow).toBeGreaterThan(5);
+    expect(chroma.deltaE(tone(1), light)).toBeLessThan(inShadow / 2);
   });
 
   it('edits the light in its popover and goes back to a preset', async () => {
@@ -195,7 +197,8 @@ describe('StudioView', () => {
     for (let i = 0; i < 6; i++) {
       await fireEvent(sphere, 'accessibilityAction', { nativeEvent: { actionName: 'increment' } });
     }
-    expect(label()).not.toBe(before);
+    // The palette follows once the light stops
+    await waitFor(() => expect(label()).not.toBe(before));
   });
 
   it('draws the sphere where the GPU cannot trace it', async () => {

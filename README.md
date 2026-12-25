@@ -28,17 +28,20 @@ Colorixer is a powerful color picker application that helps artists and designer
 ### Installation
 
 1. Clone the repository
+
    ```bash
    git clone https://github.com/redvulps/colorixer.git
    cd colorixer
    ```
 
 2. Install dependencies
+
    ```bash
    yarn install
    ```
 
 3. Start the development server
+
    ```bash
    yarn start
    ```
@@ -62,11 +65,13 @@ Tests live next to the code in `__tests__` folders and run with Jest (`jest-expo
 E2E flows live in `.maestro/` and run with [Maestro](https://maestro.dev) against a release build of the app.
 
 Prerequisites:
+
 - [Maestro CLI](https://docs.maestro.dev/getting-started/installing-maestro)
 - A full JDK 17+ for the Android build (`JAVA_HOME` must provide `javac`; Android Studio's bundled JBR works)
 - A running Android emulator on Android 13+ (some checks read the system clipboard overlay and share sheet)
 
 1. Build and install the release app
+
    ```bash
    yarn android --variant release --device <avd-name>
    ```
@@ -100,20 +105,20 @@ The wheel is the painter's RYB circle, with red, yellow and blue as primaries, s
 
 ### Harmonies
 
-Every harmony gives five colors, the base first. Hues turn on the RYB wheel; some positions also take a lighter or darker version of the base or of a partner, moved by a depth *d*:
+Every harmony gives five colors, the base first. Hues turn on the RYB wheel; some positions also take a lighter or darker version of the base or of a partner, moved by a depth _d_:
 
-| Harmony | Hue turns (RYB degrees) | Saturation and brightness |
-|---|---|---|
-| Analogous | 0, −18, +18, −36, +36 | as the base |
-| Complementary | 0, 180, 0, 180, 0 | positions 3–5 at *d* = ¼, ⅓, ½ |
-| Split complementary | 0, 198, 162, 0, 198 | positions 4–5 at *d* = ½ |
-| Triadic | 0, −120, +120, 0, −120 | positions 4–5 at *d* = ⅓, ½ |
-| Square | 0, −90, 180, +90, 0 | position 5 at *d* = ⅓ |
-| Compound | 0, −30, −150, 180, 0 | position 5 at *d* = ⅓ |
-| Shades | the base hue | brightness −0.14, −0.30, −0.46, −0.62 |
-| Monochromatic | the base hue | *d* = 0.2, 0.4, 0.6, 0.8 |
+| Harmony             | Hue turns (RYB degrees) | Saturation and brightness             |
+| ------------------- | ----------------------- | ------------------------------------- |
+| Analogous           | 0, −18, +18, −36, +36   | as the base                           |
+| Complementary       | 0, 180, 0, 180, 0       | positions 3–5 at _d_ = ¼, ⅓, ½        |
+| Split complementary | 0, 198, 162, 0, 198     | positions 4–5 at _d_ = ½              |
+| Triadic             | 0, −120, +120, 0, −120  | positions 4–5 at _d_ = ⅓, ½           |
+| Square              | 0, −90, 180, +90, 0     | position 5 at _d_ = ⅓                 |
+| Compound            | 0, −30, −150, 180, 0    | position 5 at _d_ = ⅓                 |
+| Shades              | the base hue            | brightness −0.14, −0.30, −0.46, −0.62 |
+| Monochromatic       | the base hue            | _d_ = 0.2, 0.4, 0.6, 0.8              |
 
-- A depth lowers saturation and brightness by *d*. Saturation that would fall under 0.1 bounces back up from it. Brightness that would fall under 0.2 goes up by *d* instead on a dark base (brightness up to 0.6), so the color stays visible, and stops at 0.2 on a light one.
+- A depth lowers saturation and brightness by _d_. Saturation that would fall under 0.1 bounces back up from it. Brightness that would fall under 0.2 goes up by _d_ instead on a dark base (brightness up to 0.6), so the color stays visible, and stops at 0.2 on a light one.
 - Shades starts again from the light end, adding 0.8, when brightness would reach 0.2 or less.
 - Greys, white and black have no hue to lend, so their variations stay grey.
 
@@ -130,14 +135,35 @@ The extraction (`src/utils/extract.ts`) follows published, open methods rather t
 3. **Score** the groups for a mood. Moods are lightness × chroma targets in OKLCH, in the spirit of the profiles in Android's Palette library; a color in the mood's ranges ranks first, then by closeness to the targets, weighting lightness 0.52, chroma 0.24 and area 0.24.
 4. **Pick** five colors at least 0.1 apart in OKLab, so the palette stays varied; the distance relaxes when an image has too few distinct colors.
 
-| Mood | Lightness (L) | Chroma (C) |
-|---|---|---|
-| Natural | by area only | by area only |
-| Vibrant | 0.50–0.88, aiming at 0.68 | at least 0.11, aiming at 0.26 |
-| Light | from 0.74, aiming at 0.88 | aiming at 0.08 |
-| Muted | 0.42–0.90, aiming at 0.68 | 0.015–0.095, aiming at 0.05 |
-| Deep | 0.30–0.62, aiming at 0.46 | at least 0.08, aiming at 0.20 |
-| Dark | up to 0.42, aiming at 0.27 | aiming at 0.10 |
+| Mood    | Lightness (L)              | Chroma (C)                    |
+| ------- | -------------------------- | ----------------------------- |
+| Natural | by area only               | by area only                  |
+| Vibrant | 0.50–0.88, aiming at 0.68  | at least 0.11, aiming at 0.26 |
+| Light   | from 0.74, aiming at 0.88  | aiming at 0.08                |
+| Muted   | 0.42–0.90, aiming at 0.68  | 0.015–0.095, aiming at 0.05   |
+| Deep    | 0.30–0.62, aiming at 0.46  | at least 0.08, aiming at 0.20 |
+| Dark    | up to 0.42, aiming at 0.27 | aiming at 0.10                |
+
+### The Studio light
+
+The sphere in the Studio is path traced on the GPU (`src/components/Studio/pathTracer.ts`): matte paint under a rough clear coat (Lambert under GGX with roughness 0.45 and an index of refraction of 1.5) on a matte floor, lit by a round lamp and an even sky. Light is followed for up to 24 bounces, and nothing is tuned by eye along the way. The scene lives in `src/utils/sphereScene.ts`.
+
+- **Coat**: each of its tiny facets mirrors light by its own angle, and the paint gets what the coat as a whole lets by. This is how the Principled material of Blender layers the two.
+- **Exposure**: paint that faces the lamp gets 1.6 times the light at which it shows its own color, so the base color sits in the middle of the ramp.
+- **Screen**: luminance is shown as it is up to 0.6 and nears white slowly above that. Colors too vivid for the screen keep their OKLab lightness and hue and lose chroma. Colors close to that limit give up as much as 5% of their chroma, so no edge shows on the sphere where the limit starts.
+- **The 9 tones** come from the same light, followed to about 400 points of the sphere with fixed rays, so the same settings always give the same palette. Rays go only to the part of the lamp above the floor.
+- **Hue shift and Contrast** change the finished picture and the tones alike. At 0% and 50% they do nothing, and what you see is the simulation.
+
+Both are checked against [Blender Cycles](https://www.cycles-renderer.org), on ten scenes rendered with its own Principled material and no fitted factor (`scripts/reference`). The numbers are ΔE2000 on screen colors, where 1 is about the smallest difference an eye notices:
+
+|                       | Command                | Must stay under                           |
+| --------------------- | ---------------------- | ----------------------------------------- |
+| Shader                | `yarn reference:check` | 1 for 95% of the picture, in every scene  |
+| Tones, point by point | `yarn test:ci`         | 0.5 on average, 1.2 for 95% of the points |
+
+`reference:check` draws the scenes with the app's own shader in a headless Chromium. After a change to the scene, `yarn reference:render` renders the reference again; it needs Blender 5.
+
+The simulation works in linear sRGB, not with full light spectra, so paints that react to a narrow band of a colored lamp can look different in life.
 
 ## Languages
 
@@ -154,18 +180,22 @@ The app speaks English, Brazilian Portuguese and Spanish. By default (Automatic)
 ## Supported Export Formats
 
 ### Adobe Swatch Exchange (ASE)
+
 Compatible with Adobe applications including:
+
 - Photoshop
 - Illustrator
 - InDesign
 - And other Creative Cloud apps
 
 ### Procreate Swatches
+
 Ready to import directly into the Procreate app on iPad.
 
 ## Development
 
 Colorixer is built with:
+
 - [React Native](https://reactnative.dev/)
 - [Expo](https://expo.dev/)
 - [Chroma.js](https://gka.github.io/chroma.js/) for color manipulation

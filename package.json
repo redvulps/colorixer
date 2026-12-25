@@ -10,6 +10,8 @@
     "test": "jest --watchAll",
     "test:ci": "jest --ci",
     "test:e2e": "maestro test .maestro",
+    "reference:check": "node scripts/reference/check.js",
+    "reference:render": "node scripts/reference/render.js",
     "lint": "expo lint"
   },
   "jest": {

@@ -7,7 +7,8 @@ import { ShadingSphere } from './ShadingSphere';
 
 import { useReduceMotion } from '@/src/hooks/useReduceMotion';
 import { shadows } from '@/src/theme/tokens';
-import { oklabGray } from '@/src/utils/studio';
+import type { Look } from '@/src/utils/sphereScene';
+import { oklabGray, type ShadingTone } from '@/src/utils/studio';
 
 /** Traced pixels per dp. The picture is soft, so more would only cost battery. */
 const TRACE_SCALE = 1.5;
@@ -21,14 +22,16 @@ interface SphereStageProps {
   width: number;
   height: number;
   scene: TracedScene;
+  /** Stand in for the picture where the GPU cannot trace it */
+  tones: ShadingTone[];
   ball: Ball;
-  bw: boolean;
+  look: Look;
   /** Marks where the light hits the sphere */
   handle: boolean;
 }
 
 /** The sphere, its floor and its light, path traced on the GPU behind the Studio controls */
-export function SphereStage({ width, height, scene, ball, bw, handle }: SphereStageProps) {
+export function SphereStage({ width, height, scene, tones, ball, look, handle }: SphereStageProps) {
   const reduceMotion = useReduceMotion();
   const [failed, setFailed] = useState(false);
   const [contexts, setContexts] = useState(0);
@@ -36,7 +39,7 @@ export function SphereStage({ width, height, scene, ball, bw, handle }: SphereSt
   const tracer = useRef<PathTracer | null>(null);
   const request = useRef(0);
   const shown = useRef(ball);
-  const target = useRef({ scene, ball, bw, reduceMotion });
+  const target = useRef({ scene, ball, look, reduceMotion });
   const place = (at: Ball) => {
     const { x, y } = target.current.scene.highlight;
     return { x: at.cx + x * at.r - HANDLE / 2, y: at.cy + y * at.r - HANDLE / 2 };
@@ -50,7 +53,7 @@ export function SphereStage({ width, height, scene, ball, bw, handle }: SphereSt
   tick.current = () => {
     request.current = 0;
     const engine = tracer.current;
-    const { scene: next, ball: goal, bw: gray, reduceMotion: jump } = target.current;
+    const { scene: next, ball: goal, look: shownLook, reduceMotion: jump } = target.current;
     const from = shown.current;
     if (from !== goal) {
       const left = Math.hypot(goal.cx - from.cx, goal.cy - from.cy, goal.r - from.r);
@@ -66,7 +69,7 @@ export function SphereStage({ width, height, scene, ball, bw, handle }: SphereSt
     }
     mark.setValue(place(shown.current));
     if (!engine) return;
-    engine.draw(next, shown.current, gray);
+    engine.draw(next, shown.current, shownLook);
     if (!engine.done || shown.current !== goal) schedule();
   };
 
@@ -79,10 +82,10 @@ export function SphereStage({ width, height, scene, ball, bw, handle }: SphereSt
   }, [sceneKey, contexts]);
 
   useEffect(() => {
-    target.current = { ...target.current, ball, bw, reduceMotion };
+    target.current = { ...target.current, ball, look, reduceMotion };
     schedule();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the numbers stand for the ball
-  }, [ball.cx, ball.cy, ball.r, bw, reduceMotion, contexts]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the numbers stand for the ball and the look
+  }, [ball.cx, ball.cy, ball.r, look.hueShift, look.contrast, look.bw, reduceMotion, contexts]);
 
   useEffect(
     () => () => {
@@ -115,7 +118,7 @@ export function SphereStage({ width, height, scene, ball, bw, handle }: SphereSt
     }
   };
 
-  const gray = (hex: string) => (bw ? oklabGray(hex) : hex);
+  const gray = (hex: string) => (look.bw ? oklabGray(hex) : hex);
 
   return (
     <View
@@ -125,7 +128,7 @@ export function SphereStage({ width, height, scene, ball, bw, handle }: SphereSt
       {failed ? (
         <View style={[styles.still, { left: ball.cx - ball.r, top: ball.cy - ball.r }]}>
           <ShadingSphere
-            tones={scene.tones.map(gray)}
+            tones={tones.map((tone) => gray(tone.hex))}
             size={2 * ball.r}
             lightSize={scene.lightSize}
             highlight={scene.highlight}

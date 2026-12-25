@@ -1,17 +1,19 @@
-import chroma from 'chroma-js';
 import type { ExpoWebGLRenderingContext } from 'expo-gl';
 
 import {
+  COAT,
+  COAT_STEPS,
   type Highlight,
-  lightDirection,
-  lightSpread,
-  linearRgb,
+  lampCenter,
+  lampRadius,
+  type Look,
+  lookNumbers,
   SCENE,
+  sceneLights,
 } from '@/src/utils/sphereScene';
 
+/** What the light meets on its way. All colors are the ones the user picked. */
 export interface TracedScene {
-  /** The 9 tones the sphere takes from direct light, +4 to -4, before any bounce */
-  tones: string[];
   base: string;
   light: string;
   sky: string;
@@ -48,10 +50,23 @@ vec4 random(uvec4 seed) { return vec4(pcg(seed) >> 8u) / 16777216.0; }
 `;
 
 /**
- * One batch of paths per pixel, averaged with the ones before. The sphere's direct light is a sum
- * over the light disc and goes through the 9-tone ramp; everything else is traced: the floor
- * samples the light at random points of the disc (soft shadow), and each path goes on for up to
- * four bounces between floor, sphere and sky.
+ * Even steps for 12 numbers at a time, each step a power of the same root (Roberts 2018). Paths
+ * that step this way cover the lamp and the directions sooner than chance does: the picture is as
+ * clean with about half the paths.
+ */
+const STEPS = (() => {
+  let root = 2;
+  for (let i = 0; i < 40; i++) root = (1 + root) ** (1 / 13);
+  const step = (i: number) => `${Math.floor(root ** -(i + 1) * 2 ** 32)}u`;
+  return [0, 4, 8].map((i) => `uvec4(${[0, 1, 2, 3].map((k) => step(i + k)).join(', ')})`);
+})();
+
+/**
+ * One batch of paths per pixel, averaged with the ones before. A sphere of matte paint under a
+ * thin rough coat sits on a matte floor, lit by a round one-sided lamp and an even sky. The coat is
+ * GGX with the Fresnel of each facet, and the paint gets the light that the coat as a whole lets by.
+ * Each hit samples the lamp, then the path goes on until it leaves the scene.
+ * `scripts/reference` holds the same scene for Blender Cycles and measures one against the other.
  */
 const TRACE = `#version 300 es
 precision highp float;
@@ -60,19 +75,25 @@ uniform highp sampler2D uPrevious;
 uniform vec2 uSize;
 uniform vec3 uBall;
 uniform int uFrame;
+uniform int uFirst;
 uniform int uSamples;
 uniform bool uPacked;
-uniform vec3 uToLight;
+uniform vec3 uLamp;
+uniform float uLampRadius;
 uniform vec3 uLight;
 uniform vec3 uSky;
 uniform vec3 uFloor;
 uniform vec3 uBase;
-uniform float uSpread;
-uniform float uAmbient;
-uniform vec3 uTones[9];
+uniform float uCoat[${COAT_STEPS + 1}];
 out vec4 color;
 ${HASH}
+const uvec4 STEPS[3] = uvec4[](${STEPS.join(', ')});
+// Four numbers that start at random for each pixel and go on in even steps from path to path
+vec4 even(int use, uvec2 pixel, uint path) {
+  return vec4((pcg(uvec4(pixel, 0u, uint(use) + 1000u)) + path * STEPS[use]) >> 8u) / 16777216.0;
+}
 const float TAU = 6.2831853;
+const float ALPHA2 = ${f(SCENE.roughness ** 4)};
 const vec3 CAMERA = vec3(0.0, ${f(SCENE.distance * Math.sin(SCENE.pitch))}, ${f(SCENE.distance * Math.cos(SCENE.pitch))});
 const vec3 UP = vec3(0.0, ${f(Math.cos(SCENE.pitch))}, ${f(-Math.sin(SCENE.pitch))});
 const vec3 AHEAD = vec3(0.0, ${f(-Math.sin(SCENE.pitch))}, ${f(-Math.cos(SCENE.pitch))});
@@ -82,13 +103,12 @@ mat2x3 basis(vec3 n) {
   vec3 t = normalize(cross(abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), n));
   return mat2x3(t, cross(n, t));
 }
-vec3 cosineRay(vec3 n, vec2 u) {
+vec2 disc(vec2 u) {
   float a = TAU * u.x;
-  return normalize(basis(n) * (sqrt(u.y) * vec2(cos(a), sin(a))) + n * sqrt(1.0 - u.y));
+  return sqrt(u.y) * vec2(cos(a), sin(a));
 }
-vec3 lightRay(mat2x3 frame, vec2 u) {
-  float a = TAU * u.x;
-  return normalize(uToLight + frame * (uSpread * sqrt(u.y) * vec2(cos(a), sin(a))));
+vec3 cosineRay(vec3 n, vec2 u) {
+  return normalize(basis(n) * disc(u) + n * sqrt(max(0.0, 1.0 - u.y)));
 }
 float hitSphere(vec3 o, vec3 d) {
   float b = dot(o, d);
@@ -97,111 +117,151 @@ float hitSphere(vec3 o, vec3 d) {
   return -b - sqrt(h);
 }
 float hitFloor(vec3 o, vec3 d) { return d.y < -1e-4 ? -(o.y + 1.0) / d.y : -1.0; }
-float pool(vec3 p) {
-  return ${f(SCENE.poolFloor)} + ${f(1 - SCENE.poolFloor)} / (1.0 + dot(p.xz, p.xz) / ${f(SCENE.poolRadius ** 2)});
-}
-vec3 floorLight(vec3 p, vec3 toLight) {
-  if (hitSphere(p, toLight) > 0.0) return vec3(0.0);
-  return uLight * (${f(SCENE.lightGain)} * max(toLight.y, 0.0));
-}
-vec3 ramp(float index) {
-  int i = int(clamp(floor(index), 0.0, 7.0));
-  vec3 lab = mix(uTones[i], uTones[i + 1], clamp(index - float(i), 0.0, 1.0));
-  vec3 lms = vec3(
-    lab.x + 0.3963377774 * lab.y + 0.2158037573 * lab.z,
-    lab.x - 0.1055613458 * lab.y - 0.0638541728 * lab.z,
-    lab.x - 0.0894841775 * lab.y - 1.2914855480 * lab.z);
-  lms = lms * lms * lms;
-  return max(vec3(0.0), vec3(
-    dot(lms, vec3(4.0767416621, -3.3077115913, 0.2309699292)),
-    dot(lms, vec3(-1.2684380046, 2.6097574011, -0.3413193965)),
-    dot(lms, vec3(-0.0041960863, -0.7034186147, 1.7076147010))));
+
+// Light from one point of the lamp, before the surface's own cosine: direction, and strength in w.
+// 1 is what the center of the scene gets when it faces the lamp.
+vec4 lampRay(vec3 p, mat2x3 frame, vec2 u) {
+  vec3 at = uLamp + frame * (uLampRadius * disc(u));
+  vec3 to = at - p;
+  float d2 = dot(to, to);
+  vec3 l = to / sqrt(d2);
+  // The floor hides the part of a low lamp that hangs below it
+  if (at.y < -1.0) return vec4(l, 0.0);
+  float facing = max(0.0, dot(l, uLamp) / length(uLamp));
+  // A low lamp touches the floor. Without this bound, paths that end right there leave bright dots.
+  float r2 = uLampRadius * uLampRadius;
+  return vec4(l, facing * (dot(uLamp, uLamp) + r2) / max(d2, 0.05 * r2));
 }
 
-vec3 trace(vec2 pixel, uvec4 seed, mat2x3 frame) {
+float fresnel(float c) {
+  float g = sqrt(${f(SCENE.ior ** 2)} - 1.0 + c * c);
+  float a = (g - c) / (g + c);
+  float b = (c * (g + c) - 1.0) / (c * (g - c) + 1.0);
+  return 0.5 * a * a * (1.0 + b * b);
+}
+float smithRoot(float c) { return sqrt(ALPHA2 + (1.0 - ALPHA2) * c * c); }
+// All the light the coat mirrors
+float coatAt(float nv) {
+  float x = clamp(nv, 0.0, 1.0) * ${f(COAT_STEPS)};
+  int i = min(int(x), ${COAT_STEPS - 1});
+  return mix(uCoat[i], uCoat[i + 1], x - float(i));
+}
+// Reflection of the coat times pi and the cosine
+float gloss(vec3 n, vec3 v, vec3 l) {
+  float nl = dot(n, l);
+  if (nl <= 0.0) return 0.0;
+  float nv = max(1e-4, dot(n, v));
+  vec3 h = normalize(v + l);
+  float nh = dot(n, h);
+  float k = nh * nh * (ALPHA2 - 1.0) + 1.0;
+  return fresnel(max(0.0, dot(v, h))) * nl * ALPHA2 / (k * k) * 0.5 / (nv * smithRoot(nl) + nl * smithRoot(nv));
+}
+vec3 fromLamp(vec3 n, vec3 v, float coat, vec4 ray) {
+  float paint = max(0.0, dot(n, ray.xyz));
+  return uLight * ray.w * (uBase * ((1.0 - coat) * paint) + gloss(n, v, ray.xyz));
+}
+// A mirror direction off the rough coat, picked by the facets the viewer sees (Heitz 2018)
+vec3 glossRay(vec3 n, vec3 v, vec2 u) {
+  float alpha = sqrt(ALPHA2);
+  mat2x3 frame = basis(n);
+  vec3 local = vec3(v * frame, dot(v, n));
+  vec3 s = normalize(vec3(alpha * local.xy, local.z));
+  float len = dot(s.xy, s.xy);
+  vec3 t1 = len > 0.0 ? vec3(-s.y, s.x, 0.0) / sqrt(len) : vec3(1.0, 0.0, 0.0);
+  vec3 t2 = cross(s, t1);
+  vec2 p = disc(u);
+  float k = 0.5 * (1.0 + s.z);
+  p.y = (1.0 - k) * sqrt(max(0.0, 1.0 - p.x * p.x)) + k * p.y;
+  vec3 h = p.x * t1 + p.y * t2 + sqrt(max(0.0, 1.0 - dot(p, p))) * s;
+  h = normalize(vec3(alpha * h.xy, max(0.0, h.z)));
+  return reflect(-v, normalize(frame * h.xy + n * h.z));
+}
+
+vec4 trace(vec2 pixel, uvec4 seed, uint path, mat2x3 frame) {
+  vec4 start = even(0, seed.xy, path);
+  pixel += start.xy - 0.5;
   float focal = uBall.z * ${f(Math.sqrt(SCENE.distance ** 2 - 1))};
   vec2 s = (pixel - uBall.xy) / focal;
   vec3 d = normalize(AHEAD + vec3(s.x, 0.0, 0.0) - UP * s.y);
   vec3 o = CAMERA;
-  vec4 u = random(seed);
   vec3 found = vec3(0.0);
-  vec3 carried;
+  vec3 carried = vec3(1.0);
+  float seen = 0.0;
   bool fromSphere = false;
-  float t = hitSphere(o, d);
 
-  vec2 away = (pixel - uBall.xy) / uSize;
-  float vignette = 1.0 - 0.35 * min(1.0, dot(away, away) * 1.6);
-  if (t > 0.0) {
-    vec3 n = normalize(o + d * t);
-    float lit = 0.0;
-    for (int i = 0; i < 12; i++) {
-      float k = float(i);
-      lit += max(0.0, dot(n, lightRay(frame, vec2(k * 0.3819660, (k + 0.5) / 12.0))));
-    }
-    lit /= 12.0;
-    float fill = uAmbient * (0.35 + 0.65 * (0.5 + 0.5 * n.y));
-    found = ramp(clamp(8.0 * (0.95 - 0.92 * lit - 0.32 * fill * (1.0 - lit)), 0.0, 8.0));
-    float gloss = max(0.0, dot(n, normalize(uToLight - d)));
-    found += uLight * 0.16 * pow(gloss, 90.0 - 143.0 * (uSpread - ${f(SCENE.spreadMin)}));
-    // The ramp already holds the light that lit points get, so they take less of the bounce
-    carried = (uBase * ${f(SCENE.bounceTint)} + ${f(SCENE.bounceWhite)}) * (1.0 - 0.8 * lit);
-    o = n * 1.0005;
-    d = cosineRay(n, u.xy);
-    fromSphere = true;
-  } else {
-    t = hitFloor(o, d);
-    if (t < 0.0) {
-      vec3 far = uLight * (${f(SCENE.lightGain)} * uToLight.y) + uSky * (uAmbient * ${f(SCENE.skyGain)});
-      return uFloor * far * (${f(SCENE.poolFloor)} * vignette);
-    }
-    o += d * t;
-    carried = uFloor * (pool(o) * vignette);
-    found = carried * floorLight(o, lightRay(frame, u.zw));
-    d = cosineRay(vec3(0.0, 1.0, 0.0), u.xy);
-  }
-
-  for (int bounce = 1; bounce <= 4; bounce++) {
-    seed.w += 1u;
-    u = random(seed);
+  for (int bounce = 0; bounce <= ${SCENE.bounces}; bounce++) {
+    seed.w = uint(2 * bounce);
+    vec4 u = bounce < 2 ? even(1 + bounce, seed.xy, path) : random(seed);
     float ball = fromSphere ? -1.0 : hitSphere(o, d);
     if (ball > 0.0) {
       vec3 n = normalize(o + d * ball);
-      carried *= uBase;
-      found += carried * uLight * max(0.0, dot(n, lightRay(frame, u.zw)));
-      o = n * 1.0005;
-      d = cosineRay(n, u.xy);
+      vec3 v = -d;
+      float coat = coatAt(dot(n, v));
+      if (bounce == 0) {
+        // An even spread over the lamp, turned at random, keeps the sphere clean from the start
+        seen = 1.0;
+        vec3 sum = vec3(0.0);
+        for (int i = 0; i < 12; i++) {
+          vec2 at = vec2(fract(float(i) * 0.3819660 + u.z), (float(i) + u.w) / 12.0);
+          sum += fromLamp(n, v, coat, lampRay(n, frame, at));
+        }
+        found = sum / 12.0;
+      } else {
+        found += carried * fromLamp(n, v, coat, lampRay(n, frame, u.zw));
+      }
+      float chance = clamp(coat, 0.15, 0.85);
+      seed.w += 1u;
+      float pick = bounce == 0 ? start.z : bounce == 1 ? start.w : random(seed).x;
+      if (pick < chance) {
+        d = glossRay(n, v, u.xy);
+        float nl = dot(n, d);
+        if (nl <= 0.0) break;
+        float nv = max(1e-4, dot(n, v));
+        float rv = smithRoot(nv);
+        float facet = fresnel(sqrt(max(0.0, 0.5 + 0.5 * dot(v, d))));
+        carried *= facet / chance * nl * (nv + rv) / (nv * smithRoot(nl) + nl * rv);
+      } else {
+        d = cosineRay(n, u.xy);
+        carried *= uBase * ((1.0 - coat) / (1.0 - chance));
+      }
+      o = n;
       fromSphere = true;
       continue;
     }
-    t = hitFloor(o, d);
+    float t = hitFloor(o, d);
     if (t < 0.0) {
-      // The ramp already holds the sky that the sphere sees straight away
-      if (bounce > 1 || !fromSphere) found += carried * uSky * (uAmbient * ${f(SCENE.skyGain)});
+      // Past the horizon the camera goes on seeing the floor, which only the sky reaches there
+      found += carried * uSky * (bounce == 0 ? uFloor : vec3(1.0));
       break;
     }
     o += d * t;
-    carried *= uFloor * pool(o);
-    found += carried * floorLight(o, lightRay(frame, u.zw));
+    o.y = -1.0;
+    carried *= uFloor;
+    vec4 ray = lampRay(o, frame, u.zw);
+    if (ray.y > 0.0 && ray.w > 0.0 && hitSphere(o, ray.xyz) < 0.0) {
+      found += carried * uLight * (ray.w * ray.y);
+    }
     d = cosineRay(vec3(0.0, 1.0, 0.0), u.xy);
     fromSphere = false;
   }
-  return found;
+  return vec4(found, seen);
 }
 
 void main() {
   vec2 pixel = vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y);
-  mat2x3 frame = basis(uToLight);
-  vec3 sum = vec3(0.0);
+  mat2x3 frame = basis(normalize(uLamp));
+  vec4 sum = vec4(0.0);
   for (int i = 0; i < uSamples; i++) {
     uvec4 seed = uvec4(uvec2(gl_FragCoord.xy), uint(uFrame * 64 + i), 0u);
-    vec2 jitter = random(seed + uvec4(0u, 0u, 0u, 97u)).xy - 0.5;
-    sum += trace(pixel + jitter, seed, frame);
+    sum += trace(pixel, seed, uint(uFirst + i), frame);
   }
-  vec3 mean = sum / float(uSamples);
-  if (uFrame > 0) mean = mix(texelFetch(uPrevious, ivec2(gl_FragCoord.xy), 0).rgb, mean, 1.0 / float(uFrame + 1));
-  color = vec4(uPacked ? sqrt(clamp(mean, 0.0, 1.0)) : mean, 1.0);
+  vec4 mean = sum / float(uSamples);
+  if (uFrame > 0) mean = mix(texelFetch(uPrevious, ivec2(gl_FragCoord.xy), 0), mean, 1.0 / float(uFrame + 1));
+  // Eight bits have to hold light above 1 too
+  color = uPacked ? vec4(sqrt(clamp(mean.rgb / 4.0, 0.0, 1.0)), mean.a) : mean;
 }`;
 
+/** The same steps as `develop` in sphereScene.ts, which the 9 tones go through */
 const SHOW = `#version 300 es
 precision highp float;
 precision highp int;
@@ -209,19 +269,75 @@ uniform highp sampler2D uImage;
 uniform vec2 uScreen;
 uniform bool uPacked;
 uniform bool uGray;
+uniform vec4 uLook;
+uniform vec4 uTints;
 out vec4 color;
 ${HASH}
-void main() {
-  vec3 c = texture(uImage, gl_FragCoord.xy / uScreen).rgb;
-  if (uPacked) c *= c;
-  if (uGray) {
-    vec3 lms = vec3(
-      dot(c, vec3(0.4122214708, 0.5363325363, 0.0514459929)),
-      dot(c, vec3(0.2119034982, 0.6806995451, 0.1073969566)),
-      dot(c, vec3(0.0883024619, 0.2817188376, 0.6299787005)));
-    float l = dot(pow(max(lms, 0.0), vec3(1.0 / 3.0)), vec3(0.2104542553, 0.7936177850, -0.0040720468));
-    c = vec3(l * l * l);
+vec3 toLab(vec3 c) {
+  vec3 lms = pow(max(vec3(0.0), vec3(
+    dot(c, vec3(0.4122214708, 0.5363325363, 0.0514459929)),
+    dot(c, vec3(0.2119034982, 0.6806995451, 0.1073969566)),
+    dot(c, vec3(0.0883024619, 0.2817188376, 0.6299787005)))), vec3(1.0 / 3.0));
+  return vec3(
+    dot(lms, vec3(0.2104542553, 0.7936177850, -0.0040720468)),
+    dot(lms, vec3(1.9779984951, -2.4285922050, 0.4505937099)),
+    dot(lms, vec3(0.0259040371, 0.7827717662, -0.8086757660)));
+}
+vec3 fromLab(vec3 lab) {
+  vec3 lms = vec3(
+    lab.x + 0.3963377774 * lab.y + 0.2158037573 * lab.z,
+    lab.x - 0.1055613458 * lab.y - 0.0638541728 * lab.z,
+    lab.x - 0.0894841775 * lab.y - 1.2914855480 * lab.z);
+  lms = lms * lms * lms;
+  return vec3(
+    dot(lms, vec3(4.0767416621, -3.3077115913, 0.2309699292)),
+    dot(lms, vec3(-1.2684380046, 2.6097574011, -0.3413193965)),
+    dot(lms, vec3(-0.0041960863, -0.7034186147, 1.7076147010)));
+}
+// Largest share of the chroma, up to most, that keeps the color under full light or above black
+float share(vec3 lab, float most, bool under) {
+  float low = 0.0;
+  float high = most;
+  float t = most;
+  for (int i = 0; i <= 10; i++) {
+    vec3 c = fromLab(vec3(lab.x, lab.yz * t));
+    bool passes = under ? max(c.r, max(c.g, c.b)) <= 1.0005 : min(c.r, min(c.g, c.b)) >= -0.0005;
+    if (passes) low = t;
+    else high = t;
+    if (low == most) break;
+    t = 0.5 * (low + high);
   }
+  return low;
+}
+vec4 texel(ivec2 at) {
+  return texelFetch(uImage, clamp(at, ivec2(0), textureSize(uImage, 0) - 1), 0);
+}
+void main() {
+  // Not every GPU blends float texels by itself
+  vec2 place = gl_FragCoord.xy / uScreen * vec2(textureSize(uImage, 0)) - 0.5;
+  ivec2 corner = ivec2(floor(place));
+  vec2 part = place - vec2(corner);
+  vec4 traced = mix(
+    mix(texel(corner), texel(corner + ivec2(1, 0)), part.x),
+    mix(texel(corner + ivec2(0, 1)), texel(corner + ivec2(1, 1)), part.x), part.y);
+  vec3 c = traced.rgb;
+  if (uPacked) c *= c * 4.0;
+  float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  if (y > ${f(SCENE.knee)}) {
+    c *= (1.0 - ${f(1 - SCENE.knee)} * exp((${f(SCENE.knee)} - y) / ${f(1 - SCENE.knee)})) / y;
+  }
+  vec3 lab = toLab(c);
+  float off = lab.x - uLook.x;
+  vec3 graded = vec3(uLook.x + off * uLook.y,
+    lab.yz + uLook.z * abs(off) * (off > 0.0 ? uTints.xy : uTints.zw));
+  lab = mix(lab, graded, traced.a);
+  lab.x = clamp(lab.x, 0.0, 1.0);
+  if (uGray) lab.yz = vec2(0.0);
+  // Same as toScreen in sphereScene.ts
+  float bright = share(lab, ${f(1 + SCENE.ease)}, true);
+  float near = max(0.0, 1.0 - abs(1.0 - bright) / ${f(SCENE.ease)});
+  float kept = min(min(1.0, bright) - ${f(SCENE.ease / 4)} * near * near, share(lab, 1.0, false));
+  c = fromLab(vec3(lab.x, lab.yz * max(0.0, kept)));
   c = clamp(c, 0.0, 1.0);
   c = mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, c * 12.92, vec3(lessThan(c, vec3(0.0031308))));
   // Half a level of noise hides the bands of the dark backdrop
@@ -230,7 +346,7 @@ void main() {
 }`;
 
 /** Paths per pixel after which the picture is clean and the GPU can rest */
-const ENOUGH = 512;
+const ENOUGH = 256;
 const MAX_BATCH = 16;
 /** Paths per pixel in one go, where the GPU cannot average frames */
 const SINGLE_PASS = 48;
@@ -267,7 +383,8 @@ export class PathTracer {
   private readonly places = new Map<string, WebGLUniformLocation | null>();
   private targets: { texture: WebGLTexture; buffer: WebGLFramebuffer }[] = [];
   private size: [number, number] = [1, 1];
-  private averages = true;
+  /** How the light is kept between frames: the best the GPU can draw to */
+  private format: 'float' | 'half' | 'packed' = 'float';
   private frame = 0;
   private samples = 0;
   private batch = 2;
@@ -295,8 +412,11 @@ export class PathTracer {
       Math.max(1, Math.round(gl.drawingBufferHeight * ratio)),
     ];
     this.targets = [this.target(), this.target()];
-    if (this.averages && gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
-      this.averages = false;
+    if (
+      this.format !== 'packed' &&
+      gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE
+    ) {
+      this.format = this.format === 'float' ? 'half' : 'packed';
       this.allocate();
     }
     this.restart();
@@ -304,24 +424,20 @@ export class PathTracer {
 
   private target() {
     const { gl } = this;
+    const [inner, type] = {
+      float: [gl.RGBA32F, gl.FLOAT],
+      half: [gl.RGBA16F, gl.HALF_FLOAT],
+      packed: [gl.RGBA8, gl.UNSIGNED_BYTE],
+    }[this.format];
     const texture = gl.createTexture();
     const buffer = gl.createFramebuffer();
     gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texImage2D(
-      gl.TEXTURE_2D,
-      0,
-      this.averages ? gl.RGBA16F : gl.RGBA8,
-      ...this.size,
-      0,
-      gl.RGBA,
-      this.averages ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE,
-      null,
-    );
+    gl.texImage2D(gl.TEXTURE_2D, 0, inner, ...this.size, 0, gl.RGBA, type, null);
     for (const side of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) {
       gl.texParameteri(gl.TEXTURE_2D, side, gl.CLAMP_TO_EDGE);
     }
     for (const filter of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) {
-      gl.texParameteri(gl.TEXTURE_2D, filter, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, filter, gl.NEAREST);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
@@ -348,12 +464,16 @@ export class PathTracer {
     this.samples = 0;
   }
 
+  private get averages() {
+    return this.format !== 'packed';
+  }
+
   get done() {
     return this.samples >= (this.averages ? ENOUGH : 1);
   }
 
   /** Traces one more batch, unless the picture is clean, and draws the result */
-  draw(scene: TracedScene, ball: Ball, gray: boolean) {
+  draw(scene: TracedScene, ball: Ball, look: Look) {
     const { gl } = this;
     const started = performance.now();
     const traced = !this.done;
@@ -367,7 +487,10 @@ export class PathTracer {
     gl.uniform1i(this.at(this.show, 'uImage'), 0);
     gl.uniform2f(this.at(this.show, 'uScreen'), gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.uniform1i(this.at(this.show, 'uPacked'), this.averages ? 0 : 1);
-    gl.uniform1i(this.at(this.show, 'uGray'), gray ? 1 : 0);
+    gl.uniform1i(this.at(this.show, 'uGray'), look.bw ? 1 : 0);
+    const { middle, contrast, shift, lampTint, skyTint } = lookNumbers(scene, look);
+    gl.uniform4f(this.at(this.show, 'uLook'), middle, contrast, shift, 0);
+    gl.uniform4f(this.at(this.show, 'uTints'), ...lampTint, ...skyTint);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (traced && this.averages && this.timed < TIMED_FRAMES) this.tune(started);
     gl.endFrameEXP();
@@ -391,19 +514,17 @@ export class PathTracer {
       ball.r * this.scale,
     );
     gl.uniform1i(this.at(trace, 'uFrame'), this.frame);
+    gl.uniform1i(this.at(trace, 'uFirst'), this.samples);
     gl.uniform1i(this.at(trace, 'uSamples'), count);
     gl.uniform1i(this.at(trace, 'uPacked'), this.averages ? 0 : 1);
-    gl.uniform3f(this.at(trace, 'uToLight'), ...lightDirection(scene.highlight));
-    gl.uniform3f(this.at(trace, 'uLight'), ...linearRgb(scene.light));
-    gl.uniform3f(this.at(trace, 'uSky'), ...linearRgb(scene.sky));
-    gl.uniform3f(this.at(trace, 'uFloor'), ...linearRgb(scene.floor));
-    gl.uniform3f(this.at(trace, 'uBase'), ...linearRgb(scene.base));
-    gl.uniform1f(this.at(trace, 'uSpread'), lightSpread(scene.lightSize));
-    gl.uniform1f(this.at(trace, 'uAmbient'), scene.ambient);
-    gl.uniform3fv(
-      this.at(trace, 'uTones[0]'),
-      new Float32Array(scene.tones.flatMap((hex) => chroma(hex).oklab())),
-    );
+    gl.uniform3f(this.at(trace, 'uLamp'), ...lampCenter(scene.highlight));
+    gl.uniform1f(this.at(trace, 'uLampRadius'), lampRadius(scene.lightSize));
+    const { base, lamp, sky, floor } = sceneLights(scene);
+    gl.uniform3f(this.at(trace, 'uLight'), ...lamp);
+    gl.uniform3f(this.at(trace, 'uSky'), ...sky);
+    gl.uniform3f(this.at(trace, 'uFloor'), ...floor);
+    gl.uniform3f(this.at(trace, 'uBase'), ...base);
+    gl.uniform1fv(this.at(trace, 'uCoat'), COAT);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     this.targets = [next, previous];
     this.frame++;

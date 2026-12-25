@@ -1,0 +1,73 @@
+const fs = require('fs');
+const path = require('path');
+
+const ts = require('typescript');
+
+const ROOT = path.join(__dirname, '../..');
+
+/** Pictures are compared as means of square cells, which hides the noise and keeps the file small */
+const CELL = 8;
+const PICTURE = { width: 352, height: 288, radius: 96 };
+const PIXELS = path.join(__dirname, 'cycles.f32');
+const JOBS = path.join(__dirname, 'cycles.json');
+
+const usual = {
+  base: '#e05a47',
+  light: '#ffe4b5',
+  sky: '#b9b4e0',
+  floor: '#7d7884',
+  highlight: { x: -0.26, y: -0.32 },
+  lightSize: 0.65,
+  ambient: 0.3,
+};
+const white = { base: '#ffffff', light: '#ffffff', sky: '#ffffff', floor: '#ffffff' };
+const night = { base: '#f2c14e', light: '#829eff', sky: '#8f8cd0', floor: '#4ca56a' };
+
+/** Settings that push each part of the light on its own */
+const SCENES = {
+  usual,
+  lowLargeLamp: { ...usual, highlight: { x: -0.6, y: 0.25 }, lightSize: 1 },
+  smallLamp: { ...usual, highlight: { x: 0.35, y: -0.45 }, lightSize: 0 },
+  lampBehind: { ...usual, highlight: { x: 0.7, y: -0.45 } },
+  allWhite: { ...usual, ...white },
+  blueFloor: { ...usual, floor: '#4b86d4' },
+  blackFloor: { ...usual, floor: '#000000' },
+  night: { ...usual, ...night },
+  skyOnly: { ...usual, light: '#000000', ambient: 1 },
+  vivid: { ...usual, base: '#ff0000' },
+};
+
+/** The same scene in the numbers that Blender needs. `app` is the module sphereScene.ts. */
+function jobOf(app, name) {
+  const { SCENE } = app;
+  const scene = SCENES[name];
+  const { lamp, ...colors } = app.sceneLights(scene);
+  const distance = SCENE.lampDistance;
+  const radius = app.lampRadius(scene.lightSize);
+  return {
+    name,
+    ...PICTURE,
+    focal: PICTURE.radius * Math.sqrt(SCENE.distance ** 2 - 1),
+    camera: [0, SCENE.distance * Math.sin(SCENE.pitch), SCENE.distance * Math.cos(SCENE.pitch)],
+    lampCenter: app.lampCenter(scene.highlight),
+    lampRadius: radius,
+    lamp: lamp.map((v) => (v * (radius ** 2 + distance ** 2)) / radius ** 2),
+    ...colors,
+    roughness: SCENE.roughness,
+    ior: SCENE.ior,
+  };
+}
+
+/** What render.js kept: the cells of each scene, and the numbers they were rendered with */
+const recorded = () => ({
+  pixels: new Float32Array(new Uint8Array(fs.readFileSync(PIXELS)).buffer),
+  jobs: JSON.parse(fs.readFileSync(JOBS, 'utf8')),
+});
+
+/** Source of an app module as CommonJS */
+const compiled = (file) =>
+  ts.transpileModule(fs.readFileSync(path.join(ROOT, file), 'utf8'), {
+    compilerOptions: { module: 'CommonJS', target: 'ES2022', esModuleInterop: true },
+  }).outputText;
+
+module.exports = { CELL, JOBS, PICTURE, PIXELS, ROOT, SCENES, compiled, jobOf, recorded };
