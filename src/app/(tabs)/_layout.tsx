@@ -1,3 +1,4 @@
+import { usePathname } from 'expo-router';
 import { TabList, Tabs, TabSlot, TabTrigger } from 'expo-router/ui';
 import React from 'react';
 import { StyleSheet, useWindowDimensions } from 'react-native';
@@ -22,13 +23,15 @@ export default function TabsLayout() {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const layout = layoutFor(width, height);
+  // Over the Studio's dock, which sits right above the tab bar
+  const dock = usePathname() === '/studio' && height >= width ? 76 : 0;
   const barBottom = Math.max(insets.bottom, 8) + 10;
   const toastBottom =
     layout === 'wide'
       ? 24
       : layout === 'tablet'
         ? tabletToastBottom(insets.bottom)
-        : 8 + control.lg + barBottom + 16;
+        : 8 + control.lg + barBottom + 16 + dock;
 
   return (
     <ToastProvider bottom={toastBottom}>

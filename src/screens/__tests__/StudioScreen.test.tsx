@@ -1,12 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { fireEvent, screen, within } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
+import chroma from 'chroma-js';
 import * as Clipboard from 'expo-clipboard';
 import React from 'react';
-import { Dimensions, Text } from 'react-native';
+import { BackHandler, Text } from 'react-native';
 
 import { exportPalette } from '../../hooks/usePaletteActions';
 import { usePalette } from '../../state/palettes';
-import { renderWithProviders } from '../../testing/renderWithProviders';
+import { measureStudio, renderWithProviders, setChannel } from '../../testing/renderWithProviders';
 import { StudioView } from '../StudioScreen';
 
 jest.mock('../../hooks/usePaletteActions', () => ({
@@ -30,38 +31,40 @@ function StudioProbe({ layout = 'phone' }: { layout?: 'phone' | 'tablet' | 'desk
   );
 }
 
+async function renderStudio(ui: React.ReactElement) {
+  await renderWithProviders(ui);
+  await measureStudio();
+}
+
 describe('StudioView', () => {
-  it('renders 9 shading tones (4↑ · Base · 4↓), inspects tones, and copies HEX', async () => {
-    await renderWithProviders(<StudioView layout="phone" />);
-    expect(screen.getByText('Ramp · 9 tones (4↑ · Base · 4↓)')).toBeOnTheScreen();
-    expect(screen.getByText('Base')).toBeOnTheScreen();
+  it('shows the 9 tones, inspects one and copies its HEX', async () => {
+    await renderStudio(<StudioView layout="phone" />);
+    expect(within(screen.getByTestId('studio-ramp')).getByText('Base')).toBeOnTheScreen();
     expect(screen.getByText('+4')).toBeOnTheScreen();
     expect(screen.getByText('-4')).toBeOnTheScreen();
-    expect(within(screen.getByTestId('shading-inspect')).getByText('Shadow -2')).toBeOnTheScreen();
+    expect(screen.queryByTestId('shading-inspect')).toBeNull();
 
-    // Selecting +3 updates the inspect bar
     await fireEvent.press(screen.getByTestId('shading-swatch-1'));
     expect(within(screen.getByTestId('shading-inspect')).getByText('Light +3')).toBeOnTheScreen();
-
     await fireEvent.press(screen.getByTestId('shading-copy-selected'));
     expect(Clipboard.setStringAsync).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/Copied #/)).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByTestId('shading-swatch-1'));
+    expect(screen.queryByTestId('shading-inspect')).toBeNull();
   });
 
-  it('toggles B&W mode and switches lighting presets', async () => {
-    await renderWithProviders(<StudioView layout="desktop" />);
+  it('adds the values of the tones in B&W', async () => {
+    await renderStudio(<StudioView layout="desktop" />);
+    expect(screen.queryByText(/9 steps/)).toBeNull();
     await fireEvent.press(screen.getByTestId('shading-mode-bw'));
-    expect(screen.getByText('B&W · Values')).toBeOnTheScreen();
-    expect(screen.getByText('9 tones · Color + Value (OKLab)')).toBeOnTheScreen();
-    expect(screen.getByText('Minimum value step')).toBeOnTheScreen();
-
-    await fireEvent.press(screen.getByTestId('shading-preset-night'));
-    expect(screen.getByText('Night lighting')).toBeOnTheScreen();
+    expect(screen.getByText(/9 steps · ≥ \d+% each/)).toBeOnTheScreen();
+    expect(screen.getByTestId('shading-mode-bw')).toBeChecked();
   });
 
   it('applies the 9-tone ramp and exports all 9 colors', async () => {
     const onApplied = jest.fn();
-    await renderWithProviders(<StudioView layout="phone" onApplied={onApplied} />);
+    await renderStudio(<StudioView layout="phone" onApplied={onApplied} />);
 
     await fireEvent.press(screen.getByTestId('studio-export-button'));
     await fireEvent.press(screen.getByText('Export to Procreate'));
@@ -75,7 +78,7 @@ describe('StudioView', () => {
 
   it('checks values and applies a balanced palette', async () => {
     const onApplied = jest.fn();
-    await renderWithProviders(<StudioView layout="phone" onApplied={onApplied} />);
+    await renderStudio(<StudioView layout="phone" onApplied={onApplied} />);
 
     await fireEvent.press(screen.getByTestId('studio-tab-values'));
     expect(screen.getByTestId('values-diagnostic')).toBeOnTheScreen();
@@ -88,7 +91,7 @@ describe('StudioView', () => {
 
   it('guides 60·30·10 scene roles, switches light wash, and applies scene palette', async () => {
     const onApplied = jest.fn();
-    await renderWithProviders(<StudioView layout="tablet" onApplied={onApplied} />);
+    await renderStudio(<StudioView layout="tablet" onApplied={onApplied} />);
 
     await fireEvent.press(screen.getByTestId('studio-tab-scene'));
     expect(screen.getByText('60% · Dominant')).toBeOnTheScreen();
@@ -102,122 +105,167 @@ describe('StudioView', () => {
   });
 
   it('updates the palette store to 9 tones when applying a shading ramp', async () => {
-    await renderWithProviders(<StudioProbe />);
+    await renderStudio(<StudioProbe />);
     expect(screen.getByTestId('probe-count').props.children).toBe(5);
     await fireEvent.press(screen.getByTestId('studio-use-ramp'));
     expect(screen.getByTestId('probe-count').props.children).toBe(9);
     expect(screen.getByTestId('probe-kind').props.children).toBe('Shading · Warm light');
   });
 
-  it('lets phone users switch base color from quick dots, live sheet HEX input, and clipboard paste', async () => {
-    await renderWithProviders(<StudioProbe layout="phone" />);
-    await fireEvent.press(screen.getByTestId('studio-quick-dot-2'));
-    expect(screen.getByText('#ff2600')).toBeOnTheScreen();
-
-    await fireEvent.press(screen.getByTestId('studio-base-trigger'));
-    expect(screen.getByTestId('studio-base-sheet')).toBeOnTheScreen();
-    expect(screen.getByTestId('studio-live-preview')).toBeOnTheScreen();
-    expect(screen.getByTestId('studio-base-wheel')).toBeOnTheScreen();
-    expect(screen.getByTestId('studio-base-slider-h')).toBeOnTheScreen();
-
+  it('changes the base color from swatches, HEX input and clipboard paste', async () => {
+    await renderStudio(<StudioProbe />);
+    await fireEvent.press(screen.getByTestId('studio-dock-base'));
+    await fireEvent.press(screen.getByTestId('studio-base-swatch-3'));
     const hexInput = screen.getByTestId('studio-hex-input');
+    expect(hexInput.props.value).toBe('#ff006d');
+
     await fireEvent.changeText(hexInput, '#3a86ff');
     expect(hexInput.props.value).toBe('#3a86ff');
 
     jest.mocked(Clipboard.getStringAsync).mockResolvedValueOnce(' #4CA66B ');
     await fireEvent.press(screen.getByTestId('studio-hex-paste'));
-    expect(Clipboard.getStringAsync).toHaveBeenCalledTimes(1);
     expect(hexInput.props.value).toBe('#4ca66b');
     expect(screen.getByText('Base color set to #4ca66b')).toBeOnTheScreen();
 
     jest.mocked(Clipboard.getStringAsync).mockResolvedValueOnce('invalid text');
     await fireEvent.press(screen.getByTestId('studio-hex-paste'));
     expect(screen.getByText('No valid color in clipboard')).toBeOnTheScreen();
-
-    await fireEvent.press(screen.getByTestId('studio-base-done'));
-    expect(screen.queryByTestId('studio-base-sheet')).toBeNull();
+    // The open palette stays as it was until the ramp is applied
     expect(screen.getByTestId('probe-count').props.children).toBe(5);
   });
 
-  it('shows docked live base picker on wide layouts without altering active palette until applied', async () => {
-    await renderWithProviders(<StudioProbe layout="desktop" />);
-    expect(screen.getByTestId('studio-base-card')).toBeOnTheScreen();
-    expect(screen.getByText('Base color · Live')).toBeOnTheScreen();
+  it('keeps the hue while the base color is gray', async () => {
+    await renderStudio(<StudioView layout="phone" />);
+    await fireEvent.press(screen.getByTestId('studio-dock-base'));
+    await fireEvent.changeText(screen.getByTestId('studio-hex-input'), '#3a86ff');
+    await fireEvent(screen.getByTestId('studio-hex-input'), 'blur');
+    await setChannel(screen.getByTestId('studio-base-value-s'), '0');
+    expect(screen.getByTestId('studio-hex-input').props.value).toBe('#ffffff');
+    await setChannel(screen.getByTestId('studio-base-value-s'), '77');
+    expect(screen.getByTestId('studio-base-value-h').props.value).toBe('217°');
+  });
 
-    await fireEvent.press(screen.getByTestId('studio-palette-swatch-3'));
-    expect(screen.getByTestId('studio-hex-input').props.value).toBe('#ff006d');
-    expect(screen.getByTestId('probe-count').props.children).toBe(5);
+  it('bounces the floor color into the tones, most of all in the shadows', async () => {
+    await renderStudio(<StudioView layout="phone" />);
+    const tone = (i: number) =>
+      (screen.getByTestId(`shading-swatch-${i}`).props.accessibilityLabel as string).slice(-7);
+    const [light, shadow] = [tone(1), tone(7)];
+    await fireEvent.press(screen.getByTestId('studio-dock-floor'));
+    await fireEvent.changeText(screen.getByTestId('studio-floor-hex'), '#4b86d4');
+    const inShadow = chroma.deltaE(tone(7), shadow);
+    expect(inShadow).toBeGreaterThan(5);
+    expect(chroma.deltaE(tone(1), light)).toBeLessThan(inShadow / 2);
+  });
 
-    jest.mocked(Clipboard.getStringAsync).mockResolvedValueOnce('#e05a47');
-    await fireEvent.press(screen.getByTestId('studio-hex-paste'));
-    expect(screen.getByTestId('studio-hex-input').props.value).toBe('#e05a47');
+  it('changes the material, which moves the light tones and names itself by the gloss', async () => {
+    await renderStudio(<StudioView layout="phone" />);
+    const label = () => screen.getByTestId('shading-swatch-0').props.accessibilityLabel;
+    const satin = label();
+    await fireEvent.press(screen.getByTestId('studio-dock-material'));
+    expect(screen.getByTestId('studio-material-satin')).toBeChecked();
+    await fireEvent.press(screen.getByTestId('studio-material-metal'));
+    expect(screen.getByTestId('studio-material-metal')).toBeChecked();
+    expect(screen.getByText(/^Mirrors the floor and the sky/)).toBeOnTheScreen();
+    expect(screen.getByText('70%')).toBeOnTheScreen();
+    // The palette follows once the choice stands
+    await waitFor(() => expect(label()).not.toBe(satin));
 
+    await fireEvent.press(screen.getByTestId('studio-material-satin'));
+    await waitFor(() => expect(label()).toBe(satin));
+    for (let i = 0; i < 20; i++) {
+      await fireEvent(screen.getByTestId('studio-gloss'), 'accessibilityAction', {
+        nativeEvent: { actionName: 'increment' },
+      });
+    }
+    expect(screen.getByTestId('studio-material-glossy')).toBeChecked();
+  });
+
+  it('asks how deep light goes only in materials that let it in', async () => {
+    await renderStudio(<StudioView layout="phone" />);
+    const label = () => screen.getByTestId('shading-swatch-8').props.accessibilityLabel;
+    const satin = label();
+    await fireEvent.press(screen.getByTestId('studio-dock-material'));
+    expect(screen.queryByTestId('studio-depth')).toBeNull();
+    await fireEvent.press(screen.getByTestId('studio-material-wax'));
+    expect(screen.getByText('80%')).toBeOnTheScreen();
+    await waitFor(() => expect(label()).not.toBe(satin));
+
+    const wax = label();
+    for (let i = 0; i < 10; i++) {
+      await fireEvent(screen.getByTestId('studio-depth'), 'accessibilityAction', {
+        nativeEvent: { actionName: 'decrement' },
+      });
+    }
+    expect(screen.getByTestId('studio-material-wax')).toBeChecked();
+    await waitFor(() => expect(label()).not.toBe(wax));
+    // A new base color reaches these tones too
+    const shallow = label();
+    await fireEvent.press(screen.getByTestId('studio-dock-base'));
+    await fireEvent.changeText(screen.getByTestId('studio-hex-input'), '#4b86d4');
+    await waitFor(() => expect(label()).not.toBe(shallow));
+  });
+
+  it('edits the light in its popover and goes back to a preset', async () => {
+    await renderStudio(<StudioView layout="desktop" />);
+    await fireEvent.press(screen.getByTestId('studio-dock-light'));
+    await fireEvent.press(screen.getByTestId('studio-light-tip'));
+    expect(screen.getByText(/^Avoid darkening straight to black/)).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByTestId('studio-light-color'));
+    await fireEvent.changeText(screen.getByTestId('studio-light-hex'), '#ff96c8');
+    await fireEvent.press(screen.getByTestId('studio-light-back'));
+    expect(screen.getByTestId('shading-preset-custom')).toBeChecked();
+    expect(screen.getByText('#ff96c8')).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByTestId('shading-preset-night'));
+    expect(screen.getByTestId('shading-preset-custom')).not.toBeChecked();
+    expect(screen.getByText('#829eff')).toBeOnTheScreen();
+  });
+
+  it('opens one popover at a time and closes it from the dock, the stage and Back', async () => {
+    await renderStudio(<StudioView layout="phone" />);
+    await fireEvent.press(screen.getByTestId('studio-dock-tones'));
+    await fireEvent.press(screen.getByTestId('studio-dock-light'));
+    expect(screen.queryByTestId('studio-popover-tones')).toBeNull();
+    await fireEvent.press(screen.getByTestId('studio-dock-light'));
+    expect(screen.queryByTestId('studio-popover-light')).toBeNull();
+
+    await fireEvent.press(screen.getByTestId('studio-dock-tones'));
+    await fireEvent.press(screen.getByTestId('studio-stage'));
+    expect(screen.queryByTestId('studio-popover-tones')).toBeNull();
+
+    const back = jest.spyOn(BackHandler, 'addEventListener');
+    await fireEvent.press(screen.getByTestId('studio-dock-floor'));
+    const onBack = back.mock.lastCall![1];
+    await act(async () => expect(onBack({} as never)).toBe(true));
+    expect(screen.queryByTestId('studio-popover-floor')).toBeNull();
+    back.mockRestore();
+  });
+
+  it('aims the light with accessibility actions, which moves the floor bounce', async () => {
+    await renderStudio(<StudioView layout="phone" />);
+    const label = () => screen.getByTestId('shading-swatch-6').props.accessibilityLabel;
+    const before = label();
+    const sphere = screen.getByTestId('studio-light-direction');
+    for (let i = 0; i < 6; i++) {
+      await fireEvent(sphere, 'accessibilityAction', { nativeEvent: { actionName: 'increment' } });
+    }
+    // The palette follows once the light stops
+    await waitFor(() => expect(label()).not.toBe(before));
+  });
+
+  it('draws the sphere where the GPU cannot trace it', async () => {
+    await renderStudio(<StudioView layout="phone" />);
+    expect(screen.getByTestId('studio-still')).toBeOnTheScreen();
+    expect(screen.getByTestId('studio-light-direction')).toBeOnTheScreen();
+  });
+
+  it('waits for the palette before it can be used', async () => {
+    const onApplied = jest.fn();
+    await renderWithProviders(<StudioView layout="phone" onApplied={onApplied} />);
+    expect(screen.queryByTestId('studio-ramp')).toBeNull();
     await fireEvent.press(screen.getByTestId('studio-use-ramp'));
-    expect(screen.getByTestId('probe-count').props.children).toBe(9);
-  });
-
-  it('edits the landscape light separately and restores a cancelled draft', async () => {
-    const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue({
-      width: 1205,
-      height: 753,
-      scale: 1,
-      fontScale: 1,
-    });
-    try {
-      await renderWithProviders(<StudioView layout="desktop" />);
-      const press = (id: string) =>
-        fireEvent.press(screen.getByTestId(id), { nativeEvent: { pageX: 1100, pageY: 150 } });
-      const base = screen.getByTestId('studio-hex-input').props.value;
-      expect(screen.queryByTestId('studio-light-color')).toBeNull();
-      await press('studio-light-menu');
-      await press('shading-preset-custom');
-      await press('studio-light-color');
-      await fireEvent.changeText(screen.getByTestId('studio-light-hex'), '#ff96c8');
-      await press('studio-light-apply');
-      const center = screen.getByTestId('shading-swatch-4').props.accessibilityLabel;
-      expect(center).not.toBe(`Base ${base}`);
-      expect(screen.getByText(center)).toBeOnTheScreen();
-      await press('shading-swatch-4');
-      expect(
-        within(screen.getByTestId('shading-inspect')).getByText(center.slice(5)),
-      ).toBeOnTheScreen();
-      expect(screen.getByText('#FF96C8')).toBeOnTheScreen();
-      await press('studio-light-color');
-      await fireEvent.changeText(screen.getByTestId('studio-light-hex'), '#334455');
-      await press('studio-light-close');
-      expect(screen.getByText('#FF96C8')).toBeOnTheScreen();
-      expect(screen.getByTestId('studio-hex-input').props.value).toBe(base);
-      await press('studio-light-menu');
-      await press('shading-preset-night');
-      expect(screen.queryByTestId('studio-light-color')).toBeNull();
-      expect(screen.getByText('Night lighting')).toBeOnTheScreen();
-    } finally {
-      dimensions.mockRestore();
-    }
-  });
-
-  it('fits the base wheel to the space left by landscape controls', async () => {
-    const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue({
-      width: 1024,
-      height: 600,
-      scale: 1,
-      fontScale: 1,
-    });
-    try {
-      await renderWithProviders(<StudioView layout="desktop" />);
-      expect(screen.getByTestId('studio-column')).toHaveStyle({ flexGrow: 1 });
-      expect(screen.queryByTestId('studio-palette-swatch-0')).toBeNull();
-      const wheel = screen.getByTestId('studio-base-wheel');
-      for (const height of [300, 194]) {
-        await fireEvent(screen.getByTestId('studio-wheel-box'), 'layout', {
-          nativeEvent: { layout: { height } },
-        });
-        expect(wheel).toHaveStyle({ height: Math.min(height, 276) });
-      }
-      expect(screen.getByTestId('studio-use-ramp')).toBeOnTheScreen();
-    } finally {
-      dimensions.mockRestore();
-    }
+    expect(onApplied).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -226,8 +274,6 @@ describe('StudioView', () => {
     ['desktop', 1020],
   ] as const)('keeps the portrait width limit across tabs on %s', async (layout, expected) => {
     await renderWithProviders(<StudioView layout={layout} />);
-    expect(screen.getByTestId('studio-column')).toHaveStyle({ maxWidth: expected });
-
     await fireEvent.press(screen.getByTestId('studio-tab-values'));
     expect(screen.getByTestId('studio-column')).toHaveStyle({ maxWidth: expected });
 

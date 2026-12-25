@@ -1,0 +1,93 @@
+appId: com.redvulps.colorixer
+name: The Studio opens, traces the sphere and shows every control
+tags:
+  - smoke
+---
+# No clearState: this flow only looks around, so it can run on a device with saved palettes
+- launchApp
+
+# Phones have tabs at the bottom, tablets have views at the top
+- tapOn:
+    id: 'tab-studio|view-studio'
+- assertVisible:
+    id: 'studio-dock'
+
+# The path tracer is on screen only while the GPU runs it. When it fails, a drawn sphere takes over.
+- assertVisible:
+    id: 'studio-path-tracer'
+
+- tapOn:
+    id: 'studio-dock-base'
+- assertVisible:
+    id: 'studio-popover-base'
+- tapOn:
+    id: 'studio-dock-material'
+- assertVisible:
+    id: 'studio-popover-material'
+# Each material runs its own part of the shader. A tap also brings the next tiles into view.
+- tapOn:
+    id: 'studio-material-glossy'
+- tapOn:
+    id: 'studio-material-metal'
+- assertVisible:
+    id: 'studio-path-tracer'
+- assertNotVisible:
+    id: 'studio-depth'
+- tapOn:
+    id: 'studio-material-skin'
+- assertVisible:
+    id: 'studio-depth'
+- assertVisible:
+    id: 'studio-path-tracer'
+- tapOn:
+    id: 'studio-material-wax'
+- tapOn:
+    id: 'studio-material-marble'
+- assertVisible:
+    id: 'studio-path-tracer'
+- tapOn:
+    id: 'studio-dock-light'
+- assertVisible:
+    id: 'studio-popover-light'
+- tapOn:
+    id: 'studio-light-color'
+- assertVisible:
+    id: 'studio-popover-light-color'
+- tapOn:
+    id: 'studio-dock-floor'
+- assertVisible:
+    id: 'studio-popover-floor'
+- tapOn:
+    id: 'studio-dock-tones'
+- assertVisible:
+    id: 'studio-popover-tones'
+- tapOn:
+    id: 'studio-dock-tones'
+- assertNotVisible:
+    id: 'studio-popover-tones'
+
+# Aiming the light restarts the picture
+- swipe:
+    start: '50%,55%'
+    end: '58%,62%'
+- assertVisible:
+    id: 'studio-path-tracer'
+
+# Leaving and coming back makes a new GPU context
+- tapOn:
+    id: 'studio-tab-values'
+- assertVisible:
+    id: 'studio-apply-values'
+- tapOn:
+    id: 'studio-tab-scene'
+- assertVisible:
+    id: 'scene-light-.*'
+- tapOn:
+    id: 'studio-tab-shading'
+- assertVisible:
+    id: 'studio-path-tracer'
+- pressKey: Home
+- launchApp:
+    stopApp: false
+- assertVisible:
+    id: 'studio-path-tracer'

@@ -152,7 +152,7 @@ export function TabletWorkspace() {
           },
         ]}
       >
-        {/* The mark alone: with three views, the name no longer fits beside the actions */}
+        {/* The mark alone: with four views, the name no longer fits beside the actions */}
         <View accessible accessibilityRole="image" accessibilityLabel="Colorixer">
           <LogoMark />
         </View>
@@ -189,6 +189,7 @@ export function TabletWorkspace() {
         </View>
         <View style={styles.spacer} />
         <WorkspaceActions
+          compact
           saved={!!current}
           exportOpen={exportAt !== null}
           onImage={() => imageFlow.current?.start()}
@@ -391,7 +392,7 @@ const styles = StyleSheet.create({
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    // Three views and three actions in 800 dp, in any of the app's languages
+    // Four views and three actions in 800 dp, in any of the app's languages
     gap: 8,
     backgroundColor: tokens.surfacePanel,
     borderBottomWidth: 1,

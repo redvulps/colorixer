@@ -17,23 +17,21 @@ interface StudioSliderProps {
   label: string;
   /** Fraction 0..1 */
   value: number;
-  /** Track gradient stops left-to-right */
+  /** Track gradient left to right. Without it the track fills up to the thumb. */
   stops?: string[];
   onChange: (value: number) => void;
   testID?: string;
   labelWidth?: number;
-  stacked?: boolean;
 }
 
 /** Percent slider matching Colorixer's ChannelSlider aesthetic, for Studio parameters */
 export function StudioSlider({
   label,
   value,
-  stops = [],
+  stops,
   onChange,
   testID,
   labelWidth = 104,
-  stacked = false,
 }: StudioSliderProps) {
   const [width, setWidth] = useState(0);
   const latest = useRef({ width, onChange });
@@ -68,20 +66,13 @@ export function StudioSlider({
   const gradId = `studio-track-${testID ?? label.replace(/\W+/g, '-')}`;
 
   return (
-    <View style={stacked ? undefined : styles.row}>
-      {stacked ? (
-        <View style={styles.heading}>
-          <Text style={[styles.label, { flexShrink: 1 }]}>{label}</Text>
-          <Text style={styles.valueText}>{percent}</Text>
-        </View>
-      ) : (
-        <Text style={[styles.label, { width: labelWidth }]} numberOfLines={1}>
-          {label}
-        </Text>
-      )}
+    <View style={styles.row}>
+      <Text style={[styles.label, { width: labelWidth }]} numberOfLines={1}>
+        {label}
+      </Text>
       <View
         testID={testID}
-        style={[styles.hitArea, !stacked && { flex: 1 }]}
+        style={styles.hitArea}
         onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}
         accessible
         accessibilityRole="adjustable"
@@ -91,7 +82,7 @@ export function StudioSlider({
         onAccessibilityAction={onAccessibilityAction}
         {...responder.panHandlers}
       >
-        {stacked ? (
+        {!stops ? (
           <View pointerEvents="none" style={styles.track}>
             <View
               style={{
@@ -125,17 +116,14 @@ export function StudioSlider({
           style={[styles.thumb, { left: value * Math.max(width - THUMB, 0) }]}
         />
       </View>
-      {!stacked && (
-        <View style={styles.valueBox}>
-          <Text style={styles.valueText}>{percent}</Text>
-        </View>
-      )}
+      <View style={styles.valueBox}>
+        <Text style={styles.valueText}>{percent}</Text>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  heading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 4 },
   track: { height: 7, borderRadius: 4, backgroundColor: colors.lineDefault },
   row: {
     flexDirection: 'row',
@@ -148,6 +136,7 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
   },
   hitArea: {
+    flex: 1,
     height: 32,
     justifyContent: 'center',
   },

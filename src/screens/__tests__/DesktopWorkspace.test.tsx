@@ -6,6 +6,7 @@ import React from 'react';
 import { exportPalette } from '../../hooks/usePaletteActions';
 import { type SavedPalette, STORAGE_KEY } from '../../state/palettes';
 import {
+  measureStudio,
   pressAt,
   renderWithProviders,
   setChannel,
@@ -160,6 +161,8 @@ describe('Desktop workspace controls', () => {
     await fireEvent.press(screen.getByTestId('swatch-more-#ff2600'), pressAt);
     await fireEvent.press(screen.getByTestId('shade-this-color'));
     expect(screen.getByTestId('studio-screen')).toBeOnTheScreen();
+    await measureStudio();
+    await fireEvent.press(screen.getByTestId('studio-dock-base'));
     expect(screen.getByTestId('studio-hex-input').props.value).toBe('#ff2600');
 
     await fireEvent.press(screen.getByTestId('studio-use-ramp'));

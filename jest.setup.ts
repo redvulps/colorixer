@@ -14,3 +14,10 @@ jest.mock('expo-haptics', () => ({
   notificationAsync: jest.fn(() => Promise.resolve()),
   NotificationFeedbackType: { Success: 'success' },
 }));
+// There is no GPU under Jest: the view gets a drawing context that cannot do anything
+jest.mock('expo-gl', () => ({
+  GLView: ({ onContextCreate }: { onContextCreate: (gl: object) => void }) => {
+    require('react').useEffect(() => onContextCreate({}), []);
+    return null;
+  },
+}));

@@ -28,17 +28,20 @@ Colorixer is a powerful color picker application that helps artists and designer
 ### Installation
 
 1. Clone the repository
+
    ```bash
    git clone https://github.com/redvulps/colorixer.git
    cd colorixer
    ```
 
 2. Install dependencies
+
    ```bash
    yarn install
    ```
 
 3. Start the development server
+
    ```bash
    yarn start
    ```
@@ -62,11 +65,13 @@ Tests live next to the code in `__tests__` folders and run with Jest (`jest-expo
 E2E flows live in `.maestro/` and run with [Maestro](https://maestro.dev) against a release build of the app.
 
 Prerequisites:
+
 - [Maestro CLI](https://docs.maestro.dev/getting-started/installing-maestro)
 - A full JDK 17+ for the Android build (`JAVA_HOME` must provide `javac`; Android Studio's bundled JBR works)
 - A running Android emulator on Android 13+ (some checks read the system clipboard overlay and share sheet)
 
 1. Build and install the release app
+
    ```bash
    yarn android --variant release --device <avd-name>
    ```
@@ -75,6 +80,10 @@ Prerequisites:
    ```bash
    yarn test:e2e --udid <device-serial>
    ```
+
+`studio.yaml` keeps the app data, so it can also run on your own device. The other flows start by clearing the app data, saved palettes included: run those on an emulator.
+
+Run the flows on a release build before you hand out an APK. R8 only runs in release builds, so a debug build, Jest and TypeScript never see what it breaks. `plugins/checkR8.gradle` also stops a release build when R8 removes a native member that is only looked up at run time.
 
 The flows are platform-agnostic. Android-only checks live in `.maestro/subflows/android-*` and run behind `when: platform: Android`. On macOS, run them against an iOS simulator with `yarn ios --configuration Release` and `yarn test:e2e --udid <simulator-udid>`.
 
@@ -96,20 +105,20 @@ The wheel is the painter's RYB circle, with red, yellow and blue as primaries, s
 
 ### Harmonies
 
-Every harmony gives five colors, the base first. Hues turn on the RYB wheel; some positions also take a lighter or darker version of the base or of a partner, moved by a depth *d*:
+Every harmony gives five colors, the base first. Hues turn on the RYB wheel; some positions also take a lighter or darker version of the base or of a partner, moved by a depth _d_:
 
-| Harmony | Hue turns (RYB degrees) | Saturation and brightness |
-|---|---|---|
-| Analogous | 0, −18, +18, −36, +36 | as the base |
-| Complementary | 0, 180, 0, 180, 0 | positions 3–5 at *d* = ¼, ⅓, ½ |
-| Split complementary | 0, 198, 162, 0, 198 | positions 4–5 at *d* = ½ |
-| Triadic | 0, −120, +120, 0, −120 | positions 4–5 at *d* = ⅓, ½ |
-| Square | 0, −90, 180, +90, 0 | position 5 at *d* = ⅓ |
-| Compound | 0, −30, −150, 180, 0 | position 5 at *d* = ⅓ |
-| Shades | the base hue | brightness −0.14, −0.30, −0.46, −0.62 |
-| Monochromatic | the base hue | *d* = 0.2, 0.4, 0.6, 0.8 |
+| Harmony             | Hue turns (RYB degrees) | Saturation and brightness             |
+| ------------------- | ----------------------- | ------------------------------------- |
+| Analogous           | 0, −18, +18, −36, +36   | as the base                           |
+| Complementary       | 0, 180, 0, 180, 0       | positions 3–5 at _d_ = ¼, ⅓, ½        |
+| Split complementary | 0, 198, 162, 0, 198     | positions 4–5 at _d_ = ½              |
+| Triadic             | 0, −120, +120, 0, −120  | positions 4–5 at _d_ = ⅓, ½           |
+| Square              | 0, −90, 180, +90, 0     | position 5 at _d_ = ⅓                 |
+| Compound            | 0, −30, −150, 180, 0    | position 5 at _d_ = ⅓                 |
+| Shades              | the base hue            | brightness −0.14, −0.30, −0.46, −0.62 |
+| Monochromatic       | the base hue            | _d_ = 0.2, 0.4, 0.6, 0.8              |
 
-- A depth lowers saturation and brightness by *d*. Saturation that would fall under 0.1 bounces back up from it. Brightness that would fall under 0.2 goes up by *d* instead on a dark base (brightness up to 0.6), so the color stays visible, and stops at 0.2 on a light one.
+- A depth lowers saturation and brightness by _d_. Saturation that would fall under 0.1 bounces back up from it. Brightness that would fall under 0.2 goes up by _d_ instead on a dark base (brightness up to 0.6), so the color stays visible, and stops at 0.2 on a light one.
 - Shades starts again from the light end, adding 0.8, when brightness would reach 0.2 or less.
 - Greys, white and black have no hue to lend, so their variations stay grey.
 
@@ -126,14 +135,47 @@ The extraction (`src/utils/extract.ts`) follows published, open methods rather t
 3. **Score** the groups for a mood. Moods are lightness × chroma targets in OKLCH, in the spirit of the profiles in Android's Palette library; a color in the mood's ranges ranks first, then by closeness to the targets, weighting lightness 0.52, chroma 0.24 and area 0.24.
 4. **Pick** five colors at least 0.1 apart in OKLab, so the palette stays varied; the distance relaxes when an image has too few distinct colors.
 
-| Mood | Lightness (L) | Chroma (C) |
-|---|---|---|
-| Natural | by area only | by area only |
-| Vibrant | 0.50–0.88, aiming at 0.68 | at least 0.11, aiming at 0.26 |
-| Light | from 0.74, aiming at 0.88 | aiming at 0.08 |
-| Muted | 0.42–0.90, aiming at 0.68 | 0.015–0.095, aiming at 0.05 |
-| Deep | 0.30–0.62, aiming at 0.46 | at least 0.08, aiming at 0.20 |
-| Dark | up to 0.42, aiming at 0.27 | aiming at 0.10 |
+| Mood    | Lightness (L)              | Chroma (C)                    |
+| ------- | -------------------------- | ----------------------------- |
+| Natural | by area only               | by area only                  |
+| Vibrant | 0.50–0.88, aiming at 0.68  | at least 0.11, aiming at 0.26 |
+| Light   | from 0.74, aiming at 0.88  | aiming at 0.08                |
+| Muted   | 0.42–0.90, aiming at 0.68  | 0.015–0.095, aiming at 0.05   |
+| Deep    | 0.30–0.62, aiming at 0.46  | at least 0.08, aiming at 0.20 |
+| Dark    | up to 0.42, aiming at 0.27 | aiming at 0.10                |
+
+### The Studio light
+
+The sphere in the Studio is path traced on the GPU (`src/components/Studio/pathTracer.ts`): a ball of the chosen material on a matte floor, lit by a round lamp and an even sky. Light is followed for up to 24 bounces, and nothing is tuned by eye along the way. The scene lives in `src/utils/sphereScene.ts`. The picture starts with noise and gets cleaner with every frame. When that takes longer than 0.3 s, a corner of the stage shows how much of it is done.
+
+- **Paint** (Matte, Satin, Glossy) is a matte color under a clear coat: Lambert under GGX with an index of refraction of 1.5. Each tiny facet of the coat mirrors light by its own angle, and the paint gets what the coat as a whole lets by. This is how the Principled material of Blender layers the two.
+- **Metal** has no paint. Its facets mirror the lamp, the sky and the floor, tinted with the base color. The light that a rough metal bounces from facet to facet is added back (Kulla and Conty, 2017; Turquin, 2019).
+- **Skin, Wax and Marble** let light in under the coat. It turns inside until it comes out at another place: red light farthest, by the shares that Jensen et al. (2001) measured. The path tracer follows the first two turns one by one, and a single jump stands for the rest: the Poisson integral of the sphere, corrected for the light that fades on the way. How much light each turn leaves follows from the base color (van de Hulst, 1980).
+- **Depth** is how far red light goes before it turns, up to half the radius of the sphere: 24% for Skin, 80% for Wax and 50% for Marble.
+- **Gloss** is 1 minus the roughness in Blender: 0% for Matte, 55% for Satin, 88% for Glossy, 70% for Metal, 50% for Skin, 60% for Wax and 85% for Marble.
+- **Exposure**: paint that faces the lamp gets 1.6 times the light at which it shows its own color, so the base color sits in the middle of the ramp.
+- **Screen**: luminance is shown as it is up to 0.6 and nears white slowly above that. Colors too vivid for the screen keep their OKLab lightness and hue and lose chroma. Colors close to that limit give up as much as 5% of their chroma, so no edge shows on the sphere where the limit starts.
+- **The 9 tones** come from the same shader. It follows 512 paths to each of about 400 points of the sphere and reads them back, always with the same random numbers, so the same settings always give the same palette. Only the choice of the tones among those points runs in TypeScript. A device without WebGL 2 gets them from `sphereLight`, which follows fixed rays on the processor. That cannot follow light inside again for each color, so `src/utils/insideTable.ts` holds where it comes out, from 200 000 walks to the end for each case (`yarn reference:inside`).
+- **Hue shift and Contrast** change the finished picture and the tones alike. At 0% and 50% they do nothing, and what you see is the simulation.
+
+Both are checked against [Blender Cycles](https://www.cycles-renderer.org), on 23 scenes, 13 of them for the materials, rendered with its own Principled material and no fitted factor (`scripts/reference`). The numbers are ΔE2000 on screen colors, where 1 is about the smallest difference an eye notices:
+
+|                             | Command                | Must stay under                           |
+| --------------------------- | ---------------------- | ----------------------------------------- |
+| Shader                      | `yarn reference:check` | 1 for 95% of the picture, in every scene  |
+| The 9 tones                 | `yarn reference:check` | 1.5 for each tone, in every scene         |
+| The 9 tones without WebGL 2 | `yarn test:ci`         | 1.7 for each tone, in every scene but one |
+| Light behind them, by point | `yarn test:ci`         | 0.5 on average, 1 for 95% of the points   |
+
+The one is the deepest wax, with the smallest lamp behind it: its light tones differ by up to 2.5. For Skin, Wax and Marble the last row is 0.8 and 1.6.
+
+Above a gloss of 60% it is 1.1 and 4: Blender's picture is compared in cells of 8 pixels, and a cell on the edge of a sharp reflection holds both sides of it.
+
+`reference:check` draws the scenes with the app's own shader in a headless Chromium. After a change to the scene, `yarn reference:render` renders what changed again; it needs Blender 5.
+
+In base colors darker than about `#3d` in a channel, Blender keeps more light inside than its own formula says, to avoid bright dots. The app follows the formula, so very dark skin differs from Blender there. With the same limit both agree.
+
+The simulation works in linear sRGB, not with full light spectra, so paints that react to a narrow band of a colored lamp can look different in life.
 
 ## Languages
 
@@ -150,18 +192,22 @@ The app speaks English, Brazilian Portuguese and Spanish. By default (Automatic)
 ## Supported Export Formats
 
 ### Adobe Swatch Exchange (ASE)
+
 Compatible with Adobe applications including:
+
 - Photoshop
 - Illustrator
 - InDesign
 - And other Creative Cloud apps
 
 ### Procreate Swatches
+
 Ready to import directly into the Procreate app on iPad.
 
 ## Development
 
 Colorixer is built with:
+
 - [React Native](https://reactnative.dev/)
 - [Expo](https://expo.dev/)
 - [Chroma.js](https://gka.github.io/chroma.js/) for color manipulation

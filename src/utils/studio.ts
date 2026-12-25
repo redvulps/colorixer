@@ -1,7 +1,5 @@
 import chroma from 'chroma-js';
 
-import { rybToHue } from './ryb';
-
 export type StudioTool = 'shading' | 'values' | 'scene';
 
 export type ShadingPreset = 'warm' | 'cool' | 'overcast' | 'night' | 'stylized';
@@ -20,6 +18,15 @@ export const LIGHT_COLORS: Record<ShadingPreset, string> = {
   overcast: '#e1e6ef',
   night: '#829eff',
   stylized: '#ffb27a',
+};
+
+/** Color of the light that comes from all around, away from the lamp */
+export const SKY_COLORS: Record<ShadingPreset, string> = {
+  warm: '#b9b4e0',
+  cool: '#dcc6b2',
+  overcast: '#c6ccd8',
+  night: '#8f8cd0',
+  stylized: '#b39ae6',
 };
 
 export type SceneLight = 'original' | 'sunset' | 'night' | 'morning' | 'overcast';
@@ -69,52 +76,6 @@ export interface ValueAnalysis {
   status: 'good' | 'close' | 'crowded';
 }
 
-interface PresetParams {
-  shadowRyb: number;
-  shiftScale: number;
-  lightChromaFade: number;
-  shadowChromaBoost: number;
-  darkBias: number;
-}
-
-const PRESET_PARAMS: Record<ShadingPreset, PresetParams> = {
-  warm: {
-    shadowRyb: 272,
-    shiftScale: 1.0,
-    lightChromaFade: 0.52,
-    shadowChromaBoost: 0.14,
-    darkBias: 0,
-  },
-  cool: {
-    shadowRyb: 35,
-    shiftScale: 0.95,
-    lightChromaFade: 0.56,
-    shadowChromaBoost: 0.1,
-    darkBias: 0,
-  },
-  overcast: {
-    shadowRyb: 255,
-    shiftScale: 0.35,
-    lightChromaFade: 0.58,
-    shadowChromaBoost: -0.08,
-    darkBias: -0.02,
-  },
-  night: {
-    shadowRyb: 268,
-    shiftScale: 1.15,
-    lightChromaFade: 0.6,
-    shadowChromaBoost: 0.08,
-    darkBias: 0.08,
-  },
-  stylized: {
-    shadowRyb: 280,
-    shiftScale: 1.45,
-    lightChromaFade: 0.36,
-    shadowChromaBoost: 0.24,
-    darkBias: 0.02,
-  },
-};
-
 const SHADING_STEPS = [4, 3, 2, 1, 0, -1, -2, -3, -4] as const;
 const COLLISION_GAP = 9;
 
@@ -125,13 +86,7 @@ const SCENE_LIGHT_HEX: Record<Exclude<SceneLight, 'original'>, string> = {
   overcast: '#8d96a6',
 };
 
-const clamp = (n: number, min: number, max: number) => Math.min(Math.max(n, min), max);
-const clamp01 = (n: number) => clamp(n, 0, 1);
-
-/** Shortest signed angle delta on a 360° circle */
-function deltaAngle(from: number, to: number): number {
-  return ((to - from + 540) % 360) - 180;
-}
+const clamp01 = (n: number) => Math.min(Math.max(n, 0), 1);
 
 /** Perceptual lightness L (0..1) in OKLab */
 export function oklabLightness(hex: string): number {
@@ -150,89 +105,10 @@ export function shadingStepLabel(step: number): string {
 }
 
 /**
- * Generates a 9-tone painter's shading ramp: 4 highlights, the illuminated base color, and 4 shadows.
- * Mix the lamp tint in OKLab and turn shadows toward the preset ambient hue.
- */
-export function generateShadingRamp(
-  baseHex: string,
-  preset: ShadingPreset = 'warm',
-  hueShift = 0.65,
-  contrast = 0.7,
-  { light = LIGHT_COLORS[preset], ambient = 0.3, size = 0.65 } = {},
-): ShadingTone[] {
-  const baseColor = chroma(baseHex);
-  const params = PRESET_PARAMS[preset];
-  const spread = 0.45 + clamp01(contrast) * 0.55;
-  const L0 = clamp01(baseColor.oklab()[0]);
-  const softness = clamp01(size);
-  const fill = clamp01(ambient);
-  const [lampL, lightA, lightB] = chroma(light).oklab();
-  const lampChroma = Math.hypot(lightA, lightB);
-  // Cap saturated lamps so complementary colors still have intermediate tones.
-  const maxChroma = 0.22;
-  const lampScale = maxChroma / Math.max(maxChroma, lampChroma);
-  const lampStrength = clamp01(lampChroma / maxChroma);
-  const [, baseC, baseHue] = baseColor.oklch();
-  const hue = Number.isFinite(baseHue) ? baseHue : 0;
-  const shift = clamp01(hueShift) * params.shiftScale;
-  // A broad source wraps into the midtones. Bounced color follows the ambient slider.
-  const direct = clamp01(shift * (0.5 + 0.65 * softness + 0.25 * fill));
-  const bounce = clamp01(shift * fill * (0.44 + 0.7 * softness));
-  const shadowHue = chroma.hsv(rybToHue(params.shadowRyb), 0.85, 0.85).oklch()[2];
-  const shadowTurn = clamp(deltaAngle(hue, shadowHue), -38, 38) * shift;
-  // A dark lamp gives less headroom, while ambient light lifts the shadow floor.
-  const Lmax = L0 + (1 - L0) * spread * lampL;
-  const Lmin =
-    L0 * clamp01(1 - (spread + params.darkBias) * (1 - 0.7 * fill) * (1 - 0.15 * softness));
-
-  // Keep the source on the wheel. Light the middle tone and blend out to both ends.
-  const middleTint = 0.16 * direct + 0.18 * bounce;
-  const middleL = L0 + (Lmax - L0) * fill * (0.1 + 0.06 * softness);
-
-  return SHADING_STEPS.map((step) => {
-    const isLight = step >= 0;
-    const t = Math.abs(step) / 4;
-    const L = isLight
-      ? middleL + (Lmax - middleL) * t ** (0.8 + 0.25 * softness)
-      : middleL - (middleL - Lmin) * t ** (0.8 + 0.35 * softness);
-    const C = isLight
-      ? baseC * (1 - params.lightChromaFade * t)
-      : baseC * (1 + params.shadowChromaBoost * Math.sin(t * Math.PI) - 0.35 * t * t);
-    const angle = ((hue + (isLight ? 0 : shadowTurn * t * (1 - fill * 0.45))) * Math.PI) / 180;
-    const sideTint = isLight ? direct * t ** (1.35 - 0.35 * softness) : bounce * t ** 0.6;
-    const tint = sideTint + middleTint * Math.max(0, 1 - 2 * t) * (isLight ? 1 : fill);
-    // Mix the two colors at the tone's target lightness, even on a bright base.
-    const local = C * (1 - lampStrength * tint);
-    const a = local * Math.cos(angle) + lightA * lampScale * tint;
-    const b = local * Math.sin(angle) + lightB * lampScale * tint;
-    // Preserve hue and lightness by reducing chroma before converting to sRGB.
-    let color = chroma.oklab(L, a, b);
-    if (color.clipped()) {
-      let low = 0,
-        high = 1;
-      for (let i = 0; i < 8; i++) {
-        const mid = (low + high) / 2;
-        if (chroma.oklab(L, a * mid, b * mid).clipped()) high = mid;
-        else low = mid;
-      }
-      color = chroma.oklab(L, a * low, b * low);
-    }
-    const hex = color.hex();
-
-    return {
-      step,
-      hex,
-      lightness: Math.round(oklabLightness(hex) * 100),
-      grayHex: oklabGray(hex),
-    };
-  });
-}
-
-/**
  * Naive 9-tone ramp that only shifts HSV saturation/value straight toward white and black,
  * with zero hue shift. Used to visually compare against the hue-shifted ramp.
  */
-export function generateMuddyRamp(baseHex: string, contrast = 0.7): string[] {
+export function generateMuddyRamp(baseHex: string, contrast = 0.5): string[] {
   const baseColor = chroma(baseHex);
   const canonicalBase = baseColor.hex();
   const [hRaw, s0, v0] = baseColor.hsv();
