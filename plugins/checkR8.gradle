@@ -1,0 +1,95 @@
+// Reads the code R8 wrote for a release build and stops the build when a member that is only found
+// by reflection or by name is gone. Such an app installs fine and closes on the screen that needs it.
+
+/** Members the native side looks up by name: class, method, type */
+def byName = [['expo.modules.gl.GLContext', 'flush', '()V']]
+
+/** Views that Expo modules register with View(Name::class), by full class name */
+def registeredViews = {
+    def root = rootDir.parentFile
+    def isModule = { File dir -> new File(dir, 'expo-module.config.json').exists() }
+    def packages = []
+    [new File(root, 'node_modules'), new File(root, 'modules')].findAll { it.exists() }.each { base ->
+        base.eachDir { dir ->
+            if (dir.name.startsWith('@')) dir.eachDir { packages << it } else packages << dir
+        }
+    }
+    def views = [] as Set
+    packages.findAll(isModule).collect { new File(it, 'android/src/main') }.findAll { it.exists() }.each { source ->
+        source.eachFileRecurse(groovy.io.FileType.FILES) { file ->
+            if (!file.name.endsWith('.kt')) return
+            def text = file.text
+            (text =~ /\bView\(\s*(?:"[^"]*"\s*,\s*)?([A-Z]\w*)::class/).each { match ->
+                def name = match[1]
+                def imported = text =~ /(?m)^import\s+([\w.]+\.${name})\s*$/
+                def home = text =~ /(?m)^package\s+([\w.]+)/
+                views << (imported ? imported[0][1] : "${home[0][1]}.${name}".toString())
+            }
+        }
+    }
+    return views
+}
+
+def check = { File mapping, Collection<File> dexFiles, File dexdump ->
+    // "original.Name -> a1:" on the lines that start a class
+    def renamed = [:]
+    mapping.eachLine { line ->
+        if (line && !line.startsWith(' ') && !line.startsWith('#') && line.endsWith(':')) {
+            def (from, to) = line[0..-2].split(' -> ')
+            renamed[from] = to
+        }
+    }
+    def descriptor = { String name -> "L${(renamed[name] ?: name).replace('.', '/')};".toString() }
+
+    def views = registeredViews()
+    if (!views) throw new GradleException('checkR8: found no Expo view to check, so the scan is broken')
+    def wanted = (views + byName.collect { it[0] }).collectEntries { [descriptor(it), it] }
+    def members = [:]
+    dexFiles.each { dex ->
+        def dump = [dexdump.path, dex.path].execute()
+        dump.consumeProcessErrorStream(new StringBuilder())
+        def current = null
+        def method = null
+        dump.inputStream.eachLine { line ->
+            def text = line.trim()
+            def value = { text.substring(text.indexOf("'") + 1, text.lastIndexOf("'")) }
+            if (text.startsWith('Class descriptor')) {
+                current = wanted[value()]
+                if (current) members[current] = [] as Set
+            } else if (current && text.startsWith('name  ')) {
+                method = value()
+            } else if (current && text.startsWith('type  ')) {
+                members[current] << "${method}${value()}".toString()
+            }
+        }
+        if (dump.waitFor() != 0) throw new GradleException("checkR8: could not read ${dex}")
+    }
+
+    def context = 'Landroid/content/Context;'
+    def constructors = ["<init>(${context}${descriptor('expo.modules.kotlin.AppContext')})V".toString(),
+                        "<init>(${context})V".toString()]
+    // A package that is installed but not linked has no class in the app
+    def linked = views.findAll { members[it] != null }
+    def broken = linked.findAll { view -> !constructors.any { it in members[view] } }
+                       .collect { "${it}: constructor (Context, AppContext)" }
+    byName.each { owner, method, type ->
+        if (members[owner] != null && !("${method}${type}".toString() in members[owner])) {
+            broken << "${owner}: ${method}${type}"
+        }
+    }
+    if (broken) {
+        throw new GradleException("R8 removed or renamed members that are looked up at run time, so " +
+            "the app would close when it needs them:\n  - ${broken.join('\n  - ')}\n" +
+            'Add a keep rule for them in plugins/withR8Checks.js.')
+    }
+    println "checkR8: ${linked.size()} native views and ${byName.size()} native calls kept"
+}
+
+tasks.configureEach { task ->
+    if (!(task.name ==~ /minify\w*ReleaseWithR8/)) return
+    task.doLast {
+        def files = task.outputs.files.asFileTree.files
+        def tools = new File(android.sdkDirectory, "build-tools/${android.buildToolsVersion}/dexdump")
+        check(files.find { it.name == 'mapping.txt' }, files.findAll { it.name.endsWith('.dex') }, tools)
+    }
+}
