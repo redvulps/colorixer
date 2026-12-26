@@ -1,0 +1,75 @@
+appId: com.redvulps.colorixer
+name: Turning a tablet keeps the open view and the Studio's settings
+tags:
+  - smoke
+---
+# No clearState: this flow only looks around, so it can run on a device with saved palettes.
+# It leaves the automatic rotation off, as Maestro does each time it turns a device.
+- setOrientation: PORTRAIT
+- launchApp
+
+# Phones stay upright, and only tablets have views at the top
+- runFlow:
+    when:
+      visible:
+        id: 'view-studio'
+    commands:
+      - tapOn:
+          id: 'view-studio'
+      - tapOn:
+          id: 'studio-dock-light'
+      - tapOn:
+          id: 'shading-preset-night'
+      - tapOn:
+          id: 'studio-dock-material'
+      - tapOn:
+          id: 'studio-material-metal'
+      - assertVisible:
+          id: 'studio-material-metal'
+          checked: true
+
+      # Each way up has its own layout, so the whole screen is made again, GPU context included
+      - setOrientation: LANDSCAPE_LEFT
+      - assertVisible:
+          id: 'studio-path-tracer'
+      - tapOn:
+          id: 'studio-dock-material'
+      - assertVisible:
+          id: 'studio-material-metal'
+          checked: true
+      - tapOn:
+          id: 'studio-dock-light'
+      - assertVisible:
+          id: 'shading-preset-night'
+          checked: true
+
+      # Turning over and over while the slowest material is still being traced
+      - tapOn:
+          id: 'studio-dock-material'
+      - tapOn:
+          id: 'studio-material-skin'
+      - setOrientation: PORTRAIT
+      - setOrientation: LANDSCAPE_LEFT
+      - setOrientation: PORTRAIT
+      - setOrientation: LANDSCAPE_LEFT
+      - assertVisible:
+          id: 'studio-path-tracer'
+      - tapOn:
+          id: 'studio-dock-material'
+      - assertVisible:
+          id: 'studio-depth'
+      - tapOn:
+          id: 'studio-dock-material'
+
+      # Settings is a view upright and a dialog sideways
+      - tapOn:
+          id: 'view-settings|settings-button'
+      - assertVisible:
+          id: 'app-version'
+      - setOrientation: PORTRAIT
+      - assertVisible:
+          id: 'app-version'
+      - setOrientation: LANDSCAPE_LEFT
+      - assertVisible:
+          id: 'app-version'
+      - setOrientation: PORTRAIT

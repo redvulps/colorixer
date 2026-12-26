@@ -23,28 +23,18 @@ import { BottomSheet, Overline, SheetAction, useToast } from '@/src/components/u
 import { EXPORT_FORMATS, exportPalette, haptic, unsavedName } from '@/src/hooks/usePaletteActions';
 import { t } from '@/src/i18n';
 import { studioLabel, usePalette } from '@/src/state/palettes';
+import { NEUTRAL_FLOOR, useShading } from '@/src/state/workspace';
 import { iconTone, radius, colors as tokens, type } from '@/src/theme/tokens';
 import {
   clampHighlight,
-  DEFAULT_HIGHLIGHT,
-  type Highlight,
   lookNumbers,
-  type Material,
-  MATERIALS,
-  NEUTRAL_LOOK,
   sphereLight,
   sphereTones,
   tonesOf,
 } from '@/src/utils/sphereScene';
-import {
-  generateMuddyRamp,
-  LIGHT_COLORS,
-  type ShadingPreset,
-  SKY_COLORS,
-} from '@/src/utils/studio';
+import { generateMuddyRamp, LIGHT_COLORS, SKY_COLORS } from '@/src/utils/studio';
 import { stageLayout } from '@/src/utils/studioLayout';
 
-const NEUTRAL_FLOOR = '#7d7884';
 /** Milliseconds without a move before the palette follows the light */
 const SETTLE = 100;
 /** Popover height before it is measured */
@@ -61,6 +51,8 @@ function useSettled<T>(value: T): T {
   }, [value]);
   return settled;
 }
+
+const set = useShading.setState;
 
 interface ShadingPanelProps {
   /** Size of the Studio area, or null until it is measured */
@@ -79,23 +71,24 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
   const toast = useToast();
   const root = useRef<React.ComponentRef<typeof View>>(null);
 
-  const [preset, setPreset] = useState<ShadingPreset>('warm');
-  const [customLight, setCustomLight] = useState<string | null>(null);
-  const [ambient, setAmbient] = useState(0.3);
-  const [lightSize, setLightSize] = useState(0.65);
-  const [highlight, setHighlight] = useState<Highlight>(DEFAULT_HIGHLIGHT);
-  const [material, setMaterial] = useState<Material>(MATERIALS.satin);
-  const [floor, setFloor] = useState(NEUTRAL_FLOOR);
-  const [hueShift, setHueShift] = useState<number>(NEUTRAL_LOOK.hueShift);
-  const [contrast, setContrast] = useState<number>(NEUTRAL_LOOK.contrast);
-
-  const [bw, setBw] = useState(false);
+  const {
+    preset,
+    customLight,
+    ambient,
+    lightSize,
+    highlight,
+    material,
+    floor,
+    hueShift,
+    contrast,
+    bw,
+    aimed,
+  } = useShading();
   const [open, setOpen] = useState<DockTool | null>(null);
   const [lightPicker, setLightPicker] = useState(false);
   const [tip, setTip] = useState(false);
   const [popoverHeight, setPopoverHeight] = useState(POPOVER);
   const [selected, setSelected] = useState<number | null>(null);
-  const [aimed, setAimed] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [keyboardTop, setKeyboardTop] = useState<number>();
 
@@ -168,7 +161,7 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
     let start = { x: 0, y: 0 };
     const to = (x: number, y: number) => {
       const r = latest.current;
-      setHighlight(clampHighlight({ x: x / r - 1, y: y / r - 1 }));
+      set({ highlight: clampHighlight({ x: x / r - 1, y: y / r - 1 }) });
     };
     return PanResponder.create({
       onStartShouldSetPanResponder: () => true,
@@ -176,7 +169,7 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: ({ nativeEvent }) => {
         start = { x: nativeEvent.locationX, y: nativeEvent.locationY };
-        setAimed(true);
+        set({ aimed: true });
         to(start.x, start.y);
       },
       onPanResponderMove: (_, { dx, dy }) => to(start.x + dx, start.y + dy),
@@ -185,7 +178,7 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
   const turnLight = (way: number) => {
     const reach = Math.max(0.4, Math.hypot(highlight.x, highlight.y));
     const angle = Math.atan2(highlight.y, highlight.x) + (way * Math.PI) / 8;
-    setHighlight(clampHighlight({ x: reach * Math.cos(angle), y: reach * Math.sin(angle) }));
+    set({ highlight: clampHighlight({ x: reach * Math.cos(angle), y: reach * Math.sin(angle) }) });
   };
 
   const onUseRamp = () => {
@@ -286,7 +279,7 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
           accessibilityRole="switch"
           accessibilityLabel={t('studio.modeBw')}
           accessibilityState={{ checked: bw }}
-          onPress={() => setBw(!bw)}
+          onPress={() => set({ bw: !bw })}
           style={[styles.action, styles.bw, bw && styles.bwOn]}
         >
           <Text style={[type.labelPill, { color: bw ? tokens.inverseText : tokens.textSecondary }]}>
@@ -331,7 +324,11 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
       )}
       {popover && open === 'material' && (
         <StudioPopover {...popover} testID="studio-popover-material" title={t('studio.material')}>
-          <ShadingMaterial material={material} base={activeBase} onChange={setMaterial} />
+          <ShadingMaterial
+            material={material}
+            base={activeBase}
+            onChange={(material) => set({ material })}
+          />
         </StudioPopover>
       )}
       {popover && open === 'floor' && (
@@ -339,13 +336,15 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
           {...popover}
           testID="studio-popover-floor"
           title={t('studio.floorColor')}
-          accessory={<HexPasteInput kind="floor" value={floor} onChangeHex={setFloor} />}
+          accessory={
+            <HexPasteInput kind="floor" value={floor} onChangeHex={(floor) => set({ floor })} />
+          }
         >
           <StudioColorPicker
             kind="floor"
             value={floor}
             swatches={[...new Set([NEUTRAL_FLOOR, ...swatches])]}
-            onChange={setFloor}
+            onChange={(floor) => set({ floor })}
           />
         </StudioPopover>
       )}
@@ -366,13 +365,19 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
               <ChevronDownIcon size={18} color={iconTone.secondary} />
             </Pressable>
           }
-          accessory={<HexPasteInput kind="light" value={light} onChangeHex={setCustomLight} />}
+          accessory={
+            <HexPasteInput
+              kind="light"
+              value={light}
+              onChangeHex={(customLight) => set({ customLight })}
+            />
+          }
         >
           <StudioColorPicker
             kind="light"
             value={light}
             swatches={Object.values(LIGHT_COLORS)}
-            onChange={setCustomLight}
+            onChange={(customLight) => set({ customLight })}
           />
         </StudioPopover>
       )}
@@ -408,15 +413,14 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
             }
             onPreset={(choice) => {
               if (choice === 'custom') {
-                setCustomLight(light);
+                set({ customLight: light });
                 return;
               }
-              setPreset(choice);
-              setCustomLight(null);
+              set({ preset: choice, customLight: null });
             }}
             onPickColor={() => setLightPicker(true)}
-            onSize={setLightSize}
-            onAmbient={setAmbient}
+            onSize={(lightSize) => set({ lightSize })}
+            onAmbient={(ambient) => set({ ambient })}
           />
         </StudioPopover>
       )}
@@ -427,14 +431,14 @@ export function ShadingPanel({ size, insets, onApplied }: ShadingPanelProps) {
             label={t('studio.hueShift')}
             value={hueShift}
             stops={[tones[8].hex, tones[4].hex, tones[0].hex]}
-            onChange={setHueShift}
+            onChange={(hueShift) => set({ hueShift })}
           />
           <StudioSlider
             testID="slider-contrast"
             label={t('studio.contrast')}
             value={contrast}
             stops={[tokens.lineSubtle, tokens.textPrimary]}
-            onChange={setContrast}
+            onChange={(contrast) => set({ contrast })}
           />
           <CompareStrip label={t('studio.compareVivid')} colors={hexes} />
           <CompareStrip label={t('studio.compareMuddy')} colors={muddy} />

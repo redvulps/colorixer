@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { ScenePreview } from './ScenePreview';
@@ -8,6 +8,7 @@ import { Overline, useToast } from '@/src/components/ui';
 import { haptic } from '@/src/hooks/usePaletteActions';
 import { t } from '@/src/i18n';
 import { studioLabel, usePalette } from '@/src/state/palettes';
+import { useScene } from '@/src/state/workspace';
 import { colors as tokens, control, radius, type } from '@/src/theme/tokens';
 import { inkOn } from '@/src/utils/color';
 import {
@@ -16,6 +17,9 @@ import {
   SCENE_LIGHTS,
   type SceneLight,
 } from '@/src/utils/studio';
+
+const set = useScene.setState;
+const swapRoles = () => set(({ roleOffset }) => ({ roleOffset: roleOffset + 1 }));
 
 interface ScenePanelProps {
   onApplied?: () => void;
@@ -34,9 +38,7 @@ export function ScenePanel({ onApplied }: ScenePanelProps) {
   const { colors, useStudio: applyStudio } = usePalette();
   const toast = useToast();
 
-  const [light, setLight] = useState<SceneLight>('sunset');
-  const [intensity, setIntensity] = useState(0.3);
-  const [roleOffset, setRoleOffset] = useState(0);
+  const { light, intensity, roleOffset } = useScene();
 
   const washed = useMemo(
     () => applySceneWash(colors, light, intensity),
@@ -76,7 +78,7 @@ export function ScenePanel({ onApplied }: ScenePanelProps) {
       <View style={styles.section}>
         <View style={styles.rowBetween}>
           <Overline>{t('studio.scene.proportion')}</Overline>
-          <Pressable onPress={() => setRoleOffset((n) => n + 1)}>
+          <Pressable onPress={swapRoles}>
             <Text style={styles.hint}>{t('studio.scene.tapToSwap')}</Text>
           </Pressable>
         </View>
@@ -85,7 +87,7 @@ export function ScenePanel({ onApplied }: ScenePanelProps) {
           testID="scene-proportion-bar"
           accessibilityRole="button"
           accessibilityLabel={t('studio.scene.tapToSwap')}
-          onPress={() => setRoleOffset((n) => n + 1)}
+          onPress={swapRoles}
           style={styles.propBar}
         >
           <View style={[styles.seg60, { backgroundColor: domColor }]}>
@@ -125,7 +127,7 @@ export function ScenePanel({ onApplied }: ScenePanelProps) {
                 testID={`scene-light-${item}`}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: active }}
-                onPress={() => setLight(item)}
+                onPress={() => set({ light: item })}
                 style={[styles.chip, active && styles.chipActive]}
               >
                 <Text
@@ -144,7 +146,7 @@ export function ScenePanel({ onApplied }: ScenePanelProps) {
           labelWidth={84}
           value={intensity}
           stops={[tokens.surfaceSegmentOn, LIGHT_STOP[light]]}
-          onChange={setIntensity}
+          onChange={(intensity) => set({ intensity })}
         />
 
         <View style={styles.compare}>

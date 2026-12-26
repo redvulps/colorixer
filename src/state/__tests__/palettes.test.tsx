@@ -1,23 +1,20 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
-import React from 'react';
 
 import {
-  PaletteProvider,
+  loadPalettes,
+  resetPalettes,
   type SavedPalette,
   SLIDER_MODE_KEY,
   STORAGE_KEY,
   usePalette,
 } from '../palettes';
 
-const wrapper = ({ children }: { children: React.ReactNode }) => (
-  <PaletteProvider>{children}</PaletteProvider>
-);
-
+/** Opens the app: nothing in memory, and what the device keeps is read */
 async function renderStore() {
-  const hook = await renderHook(() => usePalette(), { wrapper });
-  // Let the provider read the (empty) storage first
-  await act(async () => {});
+  resetPalettes();
+  const hook = await renderHook(() => usePalette());
+  await act(loadPalettes);
   return hook;
 }
 
@@ -237,5 +234,29 @@ describe('palette store', () => {
     await waitFor(() =>
       expect(second.result.current.saved.map((p) => p.name)).toEqual(['Palette 1']),
     );
+  });
+
+  it('keeps a palette saved before the stored ones are read', async () => {
+    const first = await renderStore();
+    await act(async () => first.result.current.save());
+    await first.unmount();
+
+    resetPalettes();
+    const { result } = await renderHook(() => usePalette());
+    await act(async () => result.current.save());
+    // Until they are read, nothing may be written over them
+    expect(JSON.parse((await AsyncStorage.getItem(STORAGE_KEY))!)).toHaveLength(1);
+    await act(loadPalettes);
+    expect(result.current.saved).toHaveLength(2);
+    expect(JSON.parse((await AsyncStorage.getItem(STORAGE_KEY))!)).toHaveLength(2);
+  });
+
+  it('does not erase the stored palettes when they cannot be read', async () => {
+    await AsyncStorage.setItem(STORAGE_KEY, '[{"id": "cut');
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const { result } = await renderStore();
+    expect(result.current.saved).toEqual([]);
+    expect(await AsyncStorage.getItem(STORAGE_KEY)).toBe('[{"id": "cut');
+    warn.mockRestore();
   });
 });
