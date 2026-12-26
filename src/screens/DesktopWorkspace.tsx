@@ -52,6 +52,7 @@ import {
   type SavedPalette,
   usePalette,
 } from '@/src/state/palettes';
+import { openSettings, showView, useView } from '@/src/state/workspace';
 import { colors as tokens, radius, type } from '@/src/theme/tokens';
 import { HARMONIES, harmonyColors } from '@/src/utils/color';
 
@@ -94,8 +95,9 @@ export function DesktopWorkspace() {
   // Zero in a browser; on a tablet, the system bars the workspace has to stay clear of
   const insets = useSafeAreaInsets();
   const [menu, setMenu] = useState<Menu | null>(null);
-  const [view, setView] = useState<'color' | 'studio'>('color');
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const { view: chosen, settingsOpen } = useView();
+  // The saved palettes are in the sidebar of Color here
+  const view = chosen === 'studio' ? 'studio' : 'color';
   const [fullOpen, setFullOpen] = useState(false);
   const [fullOrigin, setFullOrigin] = useState<Rect | null>(null);
   const imageFlow = useRef<ImagePaletteHandle>(null);
@@ -177,7 +179,7 @@ export function DesktopWorkspace() {
             testID="view-color"
             accessibilityRole="tab"
             accessibilityState={{ selected: view === 'color' }}
-            onPress={() => setView('color')}
+            onPress={() => showView('color')}
             style={[styles.modeBtn, view === 'color' && styles.modeBtnOn]}
           >
             <ColorIcon
@@ -197,7 +199,7 @@ export function DesktopWorkspace() {
             testID="view-studio"
             accessibilityRole="tab"
             accessibilityState={{ selected: view === 'studio' }}
-            onPress={() => setView('studio')}
+            onPress={() => showView('studio')}
             style={[styles.modeBtn, view === 'studio' && styles.modeBtnOn]}
           >
             <StudioIcon
@@ -237,7 +239,7 @@ export function DesktopWorkspace() {
           variant="ghost"
           icon={GearIcon}
           accessibilityLabel={t('tab.settings')}
-          onPress={() => setSettingsOpen(true)}
+          onPress={() => openSettings(true)}
         />
       </View>
 
@@ -245,7 +247,7 @@ export function DesktopWorkspace() {
         <StudioView
           layout="desktop"
           bottomInset={insets.bottom}
-          onApplied={() => setView('color')}
+          onApplied={() => showView('color')}
         />
       ) : (
         <View style={styles.columns}>
@@ -277,7 +279,10 @@ export function DesktopWorkspace() {
                   key={palette.id}
                   palette={palette}
                   selected={palette.id === current?.id}
-                  onPress={() => load(palette.id)}
+                  onPress={() => {
+                    load(palette.id);
+                    showView('color');
+                  }}
                   onMore={(e) => setMenu({ kind: 'saved', at: pointFromEvent(e), palette })}
                 />
               ))
@@ -413,7 +418,7 @@ export function DesktopWorkspace() {
             onShade={(hex) => {
               closeMenu();
               shadeColor(hex);
-              setView('studio');
+              showView('studio');
             }}
           />
         )}
@@ -428,7 +433,7 @@ export function DesktopWorkspace() {
         onClose={() => setFullOpen(false)}
       />
       <ImagePaletteView ref={imageFlow} layout="dialog" onUse={onUseImage} />
-      <SettingsDialog visible={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <SettingsDialog visible={settingsOpen} onClose={() => openSettings(false)} />
     </View>
   );
 }

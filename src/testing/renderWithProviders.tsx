@@ -7,9 +7,12 @@ type Element = ReturnType<typeof screen.getByTestId>;
 import { ToastProvider } from '@/src/components/ui';
 import { LanguageProvider } from '@/src/state/language';
 import { PaletteProvider } from '@/src/state/palettes';
+import { resetWorkspace } from '@/src/state/workspace';
 
 /** Renders a screen inside the app providers and waits for the language and saved palettes to load */
 export async function renderWithProviders(ui: React.ReactElement) {
+  // Like an app that was just opened
+  resetWorkspace();
   const result = await render(
     <LanguageProvider>
       <PaletteProvider>

@@ -46,6 +46,7 @@ import { t } from '@/src/i18n';
 import { SettingsView } from '@/src/screens/SettingsScreen';
 import { StudioView } from '@/src/screens/StudioScreen';
 import { type ImagePalette, type SavedPalette, usePalette } from '@/src/state/palettes';
+import { openSettings, showView, useView } from '@/src/state/workspace';
 import { iconTone, radius, colors as tokens, type } from '@/src/theme/tokens';
 import { HARMONIES, harmonyColors } from '@/src/utils/color';
 
@@ -64,8 +65,6 @@ export function tabletToastBottom(insetBottom: number): number {
 }
 
 const exportLabel = (format: ExportFormat) => (format === 'ase' ? 'Adobe ASE' : 'Procreate');
-
-type TabletView = 'color' | 'studio' | 'palettes' | 'settings';
 
 /**
  * Tablet held upright: Color, Studio, Palettes and Settings picked at the top. In Color the wheel
@@ -90,7 +89,8 @@ export function TabletWorkspace() {
   const toast = useToast();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const [view, setView] = useState<TabletView>('color');
+  const { view: chosen, settingsOpen } = useView();
+  const view = settingsOpen ? 'settings' : chosen;
   const imageFlow = useRef<ImagePaletteHandle>(null);
   const [exportAt, setExportAt] = useState<MenuPoint | null>(null);
   const [selected, setSelected] = useState<SavedPalette | null>(null);
@@ -122,7 +122,7 @@ export function TabletWorkspace() {
 
   const open = (palette: SavedPalette) => {
     load(palette.id);
-    setView('color');
+    showView('color');
   };
 
   // The full-screen view grows out of the band, so it needs the band's place on screen
@@ -134,7 +134,7 @@ export function TabletWorkspace() {
   };
 
   const onUseImage = (palette: ImagePalette) => {
-    setView('color');
+    showView('color');
     applyImage(palette);
     toast(t('toast.fromImage', { name: palette.name }));
   };
@@ -162,14 +162,14 @@ export function TabletWorkspace() {
             icon={ColorIcon}
             label={t('tab.color')}
             selected={view === 'color'}
-            onPress={() => setView('color')}
+            onPress={() => showView('color')}
           />
           <SwitchButton
             testID="view-studio"
             icon={StudioIcon}
             label={t('tab.studio')}
             selected={view === 'studio'}
-            onPress={() => setView('studio')}
+            onPress={() => showView('studio')}
           />
           <SwitchButton
             testID="view-palettes"
@@ -177,14 +177,14 @@ export function TabletWorkspace() {
             label={t('tab.palettes')}
             count={saved.length}
             selected={view === 'palettes'}
-            onPress={() => setView('palettes')}
+            onPress={() => showView('palettes')}
           />
           <SwitchButton
             testID="view-settings"
             icon={GearIcon}
             label={t('tab.settings')}
             selected={view === 'settings'}
-            onPress={() => setView('settings')}
+            onPress={() => openSettings(true)}
           />
         </View>
         <View style={styles.spacer} />
@@ -271,7 +271,7 @@ export function TabletWorkspace() {
         <StudioView
           layout="tablet"
           bottomInset={insets.bottom}
-          onApplied={() => setView('color')}
+          onApplied={() => showView('color')}
         />
       ) : view === 'settings' ? (
         <SettingsView bottomInset={insets.bottom} />
@@ -341,7 +341,7 @@ export function TabletWorkspace() {
         onClose={() => setCopyColor(null)}
         onShade={(hex) => {
           shadeColor(hex);
-          setView('studio');
+          showView('studio');
         }}
       />
       <ImagePaletteView ref={imageFlow} layout="sheet" onUse={onUseImage} />
