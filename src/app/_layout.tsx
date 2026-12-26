@@ -16,7 +16,7 @@ import { useEffect } from 'react';
 import { Dimensions, Platform } from 'react-native';
 
 import { LanguageProvider } from '@/src/state/language';
-import { PaletteProvider } from '@/src/state/palettes';
+import { loadPalettes } from '@/src/state/palettes';
 import { colors, TABLET_MIN_SIDE } from '@/src/theme/tokens';
 
 // Keep the splash screen up until the fonts are ready
@@ -44,6 +44,10 @@ export default function RootLayout() {
   });
 
   useEffect(() => {
+    void loadPalettes();
+  }, []);
+
+  useEffect(() => {
     if (loaded || error) {
       SplashScreen.hideAsync();
     }
@@ -56,12 +60,10 @@ export default function RootLayout() {
 
   return (
     <LanguageProvider>
-      <PaletteProvider>
-        <StatusBar style="light" />
-        <Stack
-          screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bgApp } }}
-        />
-      </PaletteProvider>
+      <StatusBar style="light" />
+      <Stack
+        screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bgApp } }}
+      />
     </LanguageProvider>
   );
 }
