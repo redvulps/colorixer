@@ -1,0 +1,5 @@
+• New Studio: a full-screen sphere with simulated light that bounces off the floor
+• 7 materials: matte, satin, glossy, metal, skin, wax and marble
+• Pick the floor color and see how it changes the shadows
+• The 9 tones of your palette now come from the light in the scene
+• Turning a tablet keeps the open tab and your Studio settings
