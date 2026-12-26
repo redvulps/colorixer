@@ -1,0 +1,5 @@
+• Estúdio refeito: esfera em tela cheia, com luz simulada que rebate no chão
+• 7 materiais: fosco, acetinado, brilhante, metal, pele, cera e mármore
+• Escolha a cor do chão e veja como ela muda as sombras
+• Os 9 tons da sua paleta agora saem da luz da cena
+• Girar o tablet mantém a aba aberta e os ajustes do Estúdio
